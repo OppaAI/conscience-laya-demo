@@ -1,6 +1,6 @@
 import streamlit as st
 
-MODEL = "OppaAI/conscience-laya-322M-v1.0-GGUF"
+MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
     "triage": {
         "type": "choice",
@@ -67,8 +67,8 @@ def load_model():
     import laya
     return laya.load(MODEL)
 
-st.set_page_config(page_title="Conscience Laya 322M", page_icon="🧭")
-st.title("Conscience Laya 322M v1.0")
+st.set_page_config(page_title="Conscience Laya 1.0 322M", page_icon="🧭")
+st.title("Conscience Laya 1.0 322M")
 st.caption("Experimental conscience layer for an AI agent / humanoid robot. Deliberately over-conservative. Not a safety guarantee.")
 example_label = st.selectbox(
     "Example (expected band shown, not guaranteed)", [""] + list(EXAMPLES)
