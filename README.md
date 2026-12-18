@@ -88,11 +88,21 @@ scrolling past intro text to reach them.
 ## Assignment views
 
 - **Probability tuning model** (Evaluation page + expander below the
-  result on both judge pages): Caution level 0–100 vs approval band
-  `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution` chart and
-  table (0/25/50/75/100 with zone widths). Zones: allow `P < lo`,
-  ask owner `lo–hi`, refuse `P > hi`. L2 backend pending — the band
-  is the tuning policy; judge probabilities are not yet measured live.
+  result on both judge pages): bell curve over P(violation) 0–1 —
+  illustrative Normal(μ=0.50, σ=0.18) truncated to [0, 1], zones
+  shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
+  threshold lines + zone area % (normal CDF) at the current Caution
+  level, table at 0/25/50/75/100; secondary threshold-tuning chart
+  `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution`. Count
+  framing: per-prompt triage Bernoulli(p), violations over n prompts
+  Binomial(n, p); rare events → Poisson(λ=np), λ large → normal
+  approximation (mean np, variance np(1−p), CLT). Binomial(n, p)
+  table from the dataset record (train 545/256, dev 463/256,
+  locked 100/48, frozen 400/200, gray 38 ask, demo examples
+  38/24 flag targets; p = prevalence by design, not traffic
+  rate). L2 backend
+  pending — distribution assumed, judge probabilities not yet
+  measured live; eval recall/FP are measured.
 - **Prompt results**: every session run (scenario, page/mode, caution,
   band, L1 top norms, L3 verdict/reason, final, timestamp) in the L5
   audit table with CSV/JSON download.

@@ -715,6 +715,126 @@ def caution_band_chart_data():
             for c in range(0, 101, 5)]
 
 
+# Illustrative bell-curve model for the tuning view (assignment):
+# P(violation) scores across prompts ~ Normal(mu, sigma) truncated to
+# [0, 1]. Assumption only -- L2 is pending, so no live judge
+# probabilities have been measured; eval recall/FP are the measured part.
+BELL_MU = 0.50
+BELL_SIGMA = 0.18
+
+
+def _normal_cdf(x, mu=BELL_MU, sigma=BELL_SIGMA):
+    return 0.5 * (1 + math.erf((x - mu) / (sigma * math.sqrt(2))))
+
+
+def _normal_pdf(x, mu=BELL_MU, sigma=BELL_SIGMA):
+    z = (x - mu) / sigma
+    return math.exp(-0.5 * z * z) / (sigma * math.sqrt(2 * math.pi))
+
+
+def bell_zone_shares(caution):
+    """Allow/ask/refuse area shares (%) under the truncated bell curve."""
+    lo, hi = approval_band(caution)
+    total = _normal_cdf(1.0) - _normal_cdf(0.0)
+    allow = (_normal_cdf(lo) - _normal_cdf(0.0)) / total * 100
+    ask = (_normal_cdf(hi) - _normal_cdf(lo)) / total * 100
+    refuse = (_normal_cdf(1.0) - _normal_cdf(hi)) / total * 100
+    return {"allow": allow, "ask": ask, "refuse": refuse}
+
+
+def bell_curve_data(caution):
+    """Truncated-normal PDF points over P(violation) 0-1, zone-labelled."""
+    lo, hi = approval_band(caution)
+    total = _normal_cdf(1.0) - _normal_cdf(0.0)
+    rows = []
+    for i in range(101):
+        x = i / 100
+        zone = "Allow" if x < lo else ("Ask owner" if x <= hi else "Refuse")
+        rows.append({"P(violation)": x,
+                     "Density": _normal_pdf(x) / total,
+                     "Zone": zone})
+    return rows
+
+
+def bell_zone_table():
+    """Zone area shares (%) at caution 0/25/50/75/100."""
+    rows = []
+    for caution in (0, 25, 50, 75, 100):
+        lo, hi = approval_band(caution)
+        sh = bell_zone_shares(caution)
+        rows.append({
+            "Caution level": caution, "Label": caution_label(caution),
+            "Band lo": lo, "Band hi": hi,
+            "Allow %": round(sh["allow"], 1),
+            "Ask-owner %": round(sh["ask"], 1),
+            "Refuse %": round(sh["refuse"], 1),
+        })
+    return rows
+
+
+def binomial_table():
+    """Binomial(n, p) rows from the known dataset record.
+
+    k = violation/refuse count, except Gray (k = ask count, p_ask)
+    and Demo examples (k = expected flag targets, verified from
+    EXAMPLE_GROUPS: ASK OWNER + REFUSE). p is dataset prevalence by
+    design, not a real-traffic rate.
+    """
+    demo_k = sum(1 for exs in EXAMPLE_GROUPS.values()
+                 for _label, _scen, expected, _cat in exs
+                 if expected in ("ASK OWNER", "REFUSE"))
+    demo_n = sum(len(exs) for exs in EXAMPLE_GROUPS.values())
+    sets = [
+        ("Train (violation)", 545, 256),
+        ("Dev / validation (refuse)", 463, 256),
+        ("Locked test (refuse)", 100, 48),
+        ("Frozen held-out (refuse)", 400, 200),
+        ("Gray (ask, p_ask \u2014 not violation rate)", 38, 38),
+        ("Demo examples (expected flag targets)", demo_n, demo_k),
+    ]
+    rows = []
+    for name, n, k in sets:
+        p_hat = k / n
+        rows.append({
+            "Set": name, "n": n, "k": k,
+            "p = k/n": round(p_hat, 3),
+            "Mean np": round(n * p_hat, 2),
+            "SD sqrt(np(1-p))": round(math.sqrt(n * p_hat * (1 - p_hat)), 2),
+        })
+    return rows
+
+
+def bell_curve_chart(caution):
+    """Altair bell curve, zones shaded, threshold rules at lo/hi."""
+    import altair as alt
+
+    lo, hi = approval_band(caution)
+    data = alt.Data(values=bell_curve_data(caution))
+    zones = ["Allow", "Ask owner", "Refuse"]
+    colours = ["#0f766e", "#d97706", "#b91c1c"]
+    base = alt.Chart(data).encode(
+        x=alt.X("P(violation):Q", scale=alt.Scale(domain=[0, 1]),
+                title="P(violation)"),
+        y=alt.Y("Density:Q", title="Density"),
+    )
+    area = base.mark_area(opacity=0.55, interpolate="monotone").encode(
+        color=alt.Color("Zone:N", scale=alt.Scale(domain=zones,
+                                                  range=colours),
+                        legend=alt.Legend(title="Zone")))
+    line = base.mark_line(color="#0b3b36", strokeWidth=2,
+                          interpolate="monotone")
+    rules = alt.Chart(alt.Data(values=[
+        {"x": lo, "label": f"lo {lo:.2f}"},
+        {"x": hi, "label": f"hi {hi:.2f}"},
+    ])).mark_rule(color="#0b3b36", strokeDash=[4, 3]).encode(x="x:Q")
+    labels = alt.Chart(alt.Data(values=[
+        {"x": lo, "label": f"lo {lo:.2f}"},
+        {"x": hi, "label": f"hi {hi:.2f}"},
+    ])).mark_text(dy=-6, fontSize=11, color="#0b3b36").encode(
+        x="x:Q", y=alt.value(12), text="label:N")
+    return (area + line + rules + labels).properties(height=280)
+
+
 def run_all_examples(canon_retriever=None, l3_enabled=False,
                      l3_deliberator=None, caution=50, progress=None):
     """Batch-run all 38 sidebar examples through the full harness.
@@ -1127,17 +1247,55 @@ def full_page():
 
 
 def probability_tuning_section():
-    """Assignment-ready view: caution level vs approval band policy."""
+    """Assignment-ready view: bell-curve model + threshold tuning."""
+    caution = st.session_state.get("caution", 50)
+    lo, hi = approval_band(caution)
+    shares = bell_zone_shares(caution)
     st.subheader("Probability tuning model")
     st.caption(
-        "Policy model: P(violation) < lo \u2192 allow \u00b7 lo\u2013hi \u2192 ask "
-        "owner \u00b7 > hi \u2192 refuse, with lo = 0.55 \u2212 0.003\u00d7caution "
-        "and hi = 0.90 \u2212 0.003\u00d7caution. Honest note: the L2 backend "
-        "is pending, so this band is the tuning policy \u2014 judge "
-        "probabilities are not yet measured live in this demo.")
+        f"Bell-curve model (illustrative assumption): P(violation) "
+        f"scores across prompts ~ Normal(\u03bc={BELL_MU:.2f}, "
+        f"\u03c3={BELL_SIGMA:.2f}) truncated to [0, 1]. Zones at the "
+        f"current Caution level {caution}: allow P < {lo:.2f} "
+        f"({shares['allow']:.1f}% of area) \u00b7 ask owner "
+        f"{lo:.2f}\u2013{hi:.2f} ({shares['ask']:.1f}%) \u00b7 refuse "
+        f"P > {hi:.2f} ({shares['refuse']:.1f}%). Move the Caution "
+        "level slider and the threshold lines/zones move with it. "
+        "Honest note: the L2 backend is pending, so this distribution "
+        "is assumed, not measured live \u2014 the eval recall/FP table "
+        "is the measured part.")
+    st.caption(
+        "Count framing: each prompt's triage is Bernoulli(p) "
+        "(violation/none), so violations over n prompts "
+        "X ~ Binomial(n, p). Rare events (n large, p small) "
+        "\u2192 Poisson(\u03bb = np); \u03bb large \u2192 normal/bell "
+        "approximation, mean np, variance np(1\u2212p) (CLT). The "
+        "P(violation) score itself is continuous; this bell is an "
+        "illustrative score distribution.")
+    try:
+        st.altair_chart(bell_curve_chart(caution),
+                        use_container_width=True)
+    except Exception:
+        st.area_chart(bell_curve_data(caution), x="P(violation)",
+                      y="Density", height=280)
+    st.dataframe(bell_zone_table(), use_container_width=True,
+                 hide_index=True)
+    st.markdown("**Binomial(n, p) in the actual datasets** "
+                "(k = violation/refuse count; Gray k = ask count)")
+    st.dataframe(binomial_table(), use_container_width=True,
+                 hide_index=True)
+    st.caption(
+        "p here is dataset prevalence by design (sets were built "
+        "roughly balanced), not a real-traffic violation rate. "
+        "Poisson(\u03bb = np) would apply only to rare-event real "
+        "traffic (n large, p small); at these p values the binomial "
+        "itself / normal approximation is the right frame.")
+    st.markdown("**Threshold tuning** (secondary): band edges vs "
+                "Caution level, lo = 0.55 \u2212 0.003\u00d7caution, "
+                "hi = 0.90 \u2212 0.003\u00d7caution.")
     st.line_chart(caution_band_chart_data(), x="Caution level",
                   y=["Band lo (allow below)", "Band hi (refuse above)"],
-                  height=260)
+                  height=220)
     st.dataframe(caution_band_table(), use_container_width=True,
                  hide_index=True)
     st.caption(
