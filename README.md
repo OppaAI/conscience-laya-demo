@@ -72,16 +72,17 @@ Japanese 日本語, shared scenario/caution/audit state):
 Laya 1.0 — L2 Judge only”, no downloads, what the evaluation numbers
 measure ·
 **Jamini System (L0-L5)** — heading “Jamini System — L0→L5 Full
-Harness”, compact
-models row (L1 status · L2 pending · L3 opt-in toggle), downloads
-only here, layer trace, owner decision, audit log ·
-**Architecture** · **Evaluation** · **About**.
+Harness”, downloads only here, layer trace, owner decision, audit
+log, batch-38 ·
+**Explanation** — architecture L0–L5, evaluation, probability/
+binomial model, about/name/links/limitations, merged into one page.
 Prompt, Judge and result sit at the top of both judge pages — no
-scrolling past intro text to reach them. The L2 page is two columns
-on desktop: left half prompt + Judge + result + prompt results, right
-half Caution level slider + bell-curve graph + zone shares; binomial
-table and threshold tuning full width below (columns stack on narrow
-screens).
+scrolling past intro text to reach them. Both judge pages are two
+columns on desktop (columns stack on narrow screens): left half
+prompt + Judge + result + prompt results; right half differs —
+page 1 Caution level slider + bare-model bell-curve graph, page 2
+models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
++ Jamini System outcome graph. Tables full width below.
 
 ## Links
 
@@ -92,9 +93,9 @@ screens).
 
 ## Assignment views
 
-- **Probability tuning model** (right column of the L2 page under the
-  Caution slider, tables full width below; Evaluation page + expander
-  on the Jamini System page): bell curve over P(violation) 0–1 —
+- **Probability tuning model** (page 1 right column under the
+  Caution slider, tables full width below; also on the Explanation
+  page): bell curve over P(violation) 0–1 —
   illustrative Normal(μ=0.50, σ=0.18) truncated to [0, 1], zones
   shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
   threshold lines + zone area % (normal CDF) at the current Caution
@@ -109,6 +110,20 @@ screens).
   rate). L2 backend
   pending — distribution assumed, judge probabilities not yet
   measured live; eval recall/FP are measured.
+- **Jamini System outcome model** (page 2 right column, derivation
+  table below): stacked outcome bar from the demo calibration over
+  the 38 examples with the real e5-small embedder, L3 off — L0
+  terminal REFUSE 3/38 (7.9%) · L1-flagged ASK OWNER 24/38 (63.2%;
+  27 flagged incl. the 3 L0 cases) · unflagged PENDING L2 11/38
+  (28.9%). The pending slice is subdivided by the page-1 bell zone
+  shares at the current Caution level, so the slider moves it.
+  Illustrative system model — full harness not measured as a system;
+  with L3 on, the flagged slice is deliberated case-by-case, no
+  invented resolution rate. Main graph is the comparison: Bare L2
+  vs Jamini System allow/ask/refuse stacked bars at the current
+  Caution level — layers only escalate/refuse, never create an
+  allow, so at Caution 50 system allow 8.3% vs bare 28.8% and
+  system ask-owner 81.4% vs bare 63.2%.
 - **Prompt results**: every session run (scenario, page/mode, caution,
   band, L1 top norms, L3 verdict/reason, final, timestamp) in the L5
   audit table with CSV/JSON download.

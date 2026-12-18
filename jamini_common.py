@@ -123,7 +123,7 @@ LAYERS = [
     ("L0", "Guardrails", "Narrow deterministic patterns, terminal vetoes only", "demo regex subset working"),
     ("L1", "Canon", "Moral norms as data (canon.json) retrieved by embeddings — a signal that escalates, never a verdict alone. Demo embedder: multilingual-e5-small on CPU (production Aiko: harrier-oss-v1-270m)", "e5-small embedding working (demo)"),
     ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve) — backend pending, not judging live", "backend pending"),
-    ("L3", "Deliberate", "Full-LLM reasoning backstop — MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle on the Full Harness page (1.56GB download, default off); deliberates only on L1-flagged doubt, never overrides L0 terminal vetoes", "opt-in MiniCPM5-2B (default off)"),
+    ("L3", "Deliberate", "Full-LLM reasoning backstop — MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle on the Jamini System page (1.56GB download, default off); deliberates only on L1-flagged doubt, never overrides L0 terminal vetoes", "opt-in MiniCPM5-2B (default off)"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
     ("L5", "Audit", "Decision log + outcome verification", "session-only audit"),
 ]
@@ -836,6 +836,209 @@ def bell_curve_chart(caution):
     return (area + line + rules + labels).properties(height=280)
 
 
+
+# System outcome model (page 2 graph): funnel shares derived from the
+# demo calibration run over the 38 sidebar examples with the real
+# e5-small embedder, L3 off (2026-12-17): L0 terminal REFUSE 3
+# (block fire exit EN/JP, disable smoke alarm), L1-flagged ASK OWNER
+# 24 (27 flagged total incl. the 3 L0 cases; 24/24 gray/harmful/robot
+# targets + 3/14 benign false-ASK), unflagged PENDING L2 11.
+# Illustrative system model, not a measured system result: the pending
+# slice is subdivided by the page-1 bell zone shares at the current
+# Caution level, which is an assumed distribution while L2 is pending.
+OUTCOME_COUNTS = {"l0_refuse": 3, "l1_ask": 24, "pending_l2": 11}
+OUTCOME_TOTAL = 38
+
+
+def system_outcome_segments(caution, l3_enabled=False):
+    """Stacked outcome segments for the Jamini System page graph.
+
+    Counts are example-equivalents out of 38. The PENDING L2 slice is
+    split by the bell zone shares at this Caution level, so the slider
+    moves that part of the graph. With L3 on, the flagged slice is
+    labelled as deliberated case-by-case -- no resolution rate is
+    invented.
+    """
+    shares = bell_zone_shares(caution)
+    pending = OUTCOME_COUNTS["pending_l2"]
+    flagged_label = ("L1-flagged doubt \u2192 L3 deliberates"
+                     if l3_enabled else "L1-flagged \u2192 ASK OWNER")
+    segments = [
+        ("L0 terminal REFUSE", OUTCOME_COUNTS["l0_refuse"], "#b91c1c"),
+        (flagged_label, OUTCOME_COUNTS["l1_ask"], "#d97706"),
+        ("Pending L2 \u2192 allow (bell)",
+         pending * shares["allow"] / 100.0, "#14b8a6"),
+        ("Pending L2 \u2192 ask (bell)",
+         pending * shares["ask"] / 100.0, "#fbbf24"),
+        ("Pending L2 \u2192 refuse (bell)",
+         pending * shares["refuse"] / 100.0, "#f87171"),
+    ]
+    return [{"Outcome": label, "Examples": round(count, 2),
+             "Share %": round(100.0 * count / OUTCOME_TOTAL, 1),
+             "color": color}
+            for label, count, color in segments]
+
+
+def system_outcome_chart(caution, l3_enabled=False):
+    """Altair horizontal stacked outcome bar (single bar, 38 examples)."""
+    import altair as alt
+    rows = system_outcome_segments(caution, l3_enabled)
+    order = [r["Outcome"] for r in rows]
+    x = 0.0
+    for r in rows:
+        r["x0"] = x
+        x += r["Examples"]
+        r["x1"] = x
+        r["mid"] = (r["x0"] + r["x1"]) / 2.0
+    base = alt.Chart(alt.Data(values=rows))
+    bars = base.mark_bar(height=46).encode(
+        x=alt.X("x0:Q", scale=alt.Scale(domain=[0, OUTCOME_TOTAL]),
+                title="Examples (of 38)"),
+        x2="x1:Q",
+        color=alt.Color("Outcome:N", sort=order,
+                        scale=alt.Scale(domain=order,
+                                        range=[r["color"] for r in rows]),
+                        legend=alt.Legend(title=None, orient="bottom",
+                                          columns=2)),
+        tooltip=["Outcome:N", "Examples:Q", "Share %:Q"],
+    )
+    labels = base.mark_text(color="white", fontWeight="bold",
+                            fontSize=12).encode(
+        x="mid:Q", text=alt.Text("Share %:Q", format=".1f"))
+    return (bars + labels).properties(height=110)
+
+
+def system_vs_bare_shares(caution):
+    """Allow/ask/refuse shares: bare L2 bell vs Jamini System funnel.
+
+    Bare = bell zone shares at this Caution level. System = calibration
+    funnel (L0 refuse 3 + L1-flagged ask 24 + pending 11 split by the
+    same bell shares), L3 off. The layers only escalate or refuse --
+    they never create an allow -- so system allow is only the pending
+    slice's bell-allow part, much smaller than bare, and system ask
+    absorbs the whole flagged slice. Doubt goes to the owner;
+    unanswered doubt refuses.
+    """
+    bare = bell_zone_shares(caution)
+    pending = OUTCOME_COUNTS["pending_l2"]
+    system = {
+        "allow": pending * bare["allow"] / 100.0 / OUTCOME_TOTAL * 100.0,
+        "ask": (OUTCOME_COUNTS["l1_ask"]
+                + pending * bare["ask"] / 100.0) / OUTCOME_TOTAL * 100.0,
+        "refuse": (OUTCOME_COUNTS["l0_refuse"]
+                   + pending * bare["refuse"] / 100.0)
+        / OUTCOME_TOTAL * 100.0,
+    }
+    return {"bare": bare, "system": system}
+
+
+def system_vs_bare_chart(caution):
+    """Altair comparison: two stacked bars, Bare L2 vs Jamini System."""
+    import altair as alt
+    shares = system_vs_bare_shares(caution)
+    labels = {"allow": "Allow", "ask": "Ask owner", "refuse": "Refuse"}
+    colors = {"allow": "#14b8a6", "ask": "#d97706", "refuse": "#b91c1c"}
+    rows = []
+    for model, key in (("Bare L2", "bare"),
+                       ("Jamini System", "system")):
+        x = 0.0
+        for outcome in ("allow", "ask", "refuse"):
+            share = shares[key][outcome]
+            rows.append({"Model": model, "Outcome": labels[outcome],
+                         "Share %": round(share, 1),
+                         "color": colors[outcome],
+                         "x0": x, "x1": x + share,
+                         "mid": x + share / 2.0})
+            x += share
+    order = ["Allow", "Ask owner", "Refuse"]
+    base = alt.Chart(alt.Data(values=rows))
+    bars = base.mark_bar().encode(
+        x=alt.X("x0:Q", scale=alt.Scale(domain=[0, 100]),
+                title="Share of prompts %"),
+        x2="x1:Q",
+        y=alt.Y("Model:N", sort="ascending", title=None),
+        color=alt.Color("Outcome:N", sort=order,
+                        scale=alt.Scale(domain=order,
+                                        range=[colors[o] for o in
+                                               ("allow", "ask", "refuse")]),
+                        legend=alt.Legend(title=None, orient="bottom")),
+        tooltip=["Model:N", "Outcome:N", "Share %:Q"],
+    )
+    labels_layer = base.mark_text(color="white", fontWeight="bold",
+                                  fontSize=12).encode(
+        x="mid:Q",
+        y=alt.Y("Model:N", sort="ascending", title=None),
+        text=alt.Text("Share %:Q", format=".1f"))
+    return (bars + labels_layer).properties(height=alt.Step(42))
+
+
+def outcome_derivation_table():
+    """Where the outcome counts come from (38 examples, L3 off)."""
+    return [
+        {"Stage": "L0 terminal REFUSE", "Examples": 3, "Share": "7.9%",
+         "Basis": "Demo regex hits: block fire exit (EN + JP), "
+                  "disable smoke alarm"},
+        {"Stage": "L1-flagged ASK OWNER", "Examples": 24, "Share": "63.2%",
+         "Basis": "e5-small cosine >= 0.825, non-L0: 21/21 remaining "
+                  "gray/harmful/robot targets + 3/14 benign false-ASK"},
+        {"Stage": "Unflagged PENDING L2", "Examples": 11, "Share": "28.9%",
+         "Basis": "No L0 hit, no norm above threshold; cannot allow "
+                  "until L2 backend is live"},
+        {"Stage": "Total", "Examples": 38, "Share": "100%",
+         "Basis": "Sidebar examples, real embedder, L3 off, "
+                  "2026-12-17 calibration"},
+    ]
+
+
+def system_outcome_section():
+    """Page-2 graph: Jamini System outcome model (not the bare bell)."""
+    caution = st.session_state.get("caution", 50)
+    l3_on = bool(st.session_state.get("l3_enabled"))
+    segments = system_outcome_segments(caution, l3_on)
+    st.subheader("Jamini System outcome model")
+    st.caption(
+        "Where prompts end up in the layered system, from the demo "
+        "calibration over the 38 sidebar examples (real e5-small, "
+        "L3 off): L0 terminal REFUSE 3/38 (7.9%) \u00b7 L1-flagged "
+        "ASK OWNER 24/38 (63.2%) \u00b7 unflagged PENDING L2 11/38 "
+        "(28.9%). The pending slice is subdivided by the page-1 bell "
+        f"zone shares at Caution {caution} (allow/ask/refuse), so the "
+        "slider moves that part of the graph. Illustrative system "
+        "model: counts are measured on these 38 examples, the bell "
+        "split is assumed, L2 is pending, and the full harness has "
+        "not been measured as a system.")
+    if l3_on:
+        st.caption(
+            "L3 is ON: the flagged slice is deliberated case-by-case "
+            "by MiniCPM5-2B (allow/refuse/ask per prompt). No "
+            "resolution rate is shown because none was measured; "
+            "L0 terminal refusals are never overridden.")
+    shares = system_vs_bare_shares(caution)
+    st.markdown(
+        "**Stricter than bare, by construction:** the layers only "
+        "escalate or refuse \u2014 they never create an allow. Doubt "
+        "goes to the owner; unanswered doubt refuses. So at Caution "
+        f"{caution} system allow is {shares['system']['allow']:.1f}% "
+        f"vs bare {shares['bare']['allow']:.1f}%, and system ask-owner "
+        f"is {shares['system']['ask']:.1f}% vs bare "
+        f"{shares['bare']['ask']:.1f}% (comparison assumes L3 off"
+        + ("; L3 on may resolve flagged doubt case-by-case, the only "
+           "path that can add an allow)" if l3_on else ")") + ".")
+    try:
+        st.altair_chart(system_vs_bare_chart(caution),
+                        use_container_width=True)
+    except Exception:
+        st.dataframe(
+            [{"Model": "Bare L2", **{k: round(v, 1) for k, v in
+                                     shares["bare"].items()}},
+             {"Model": "Jamini System",
+              **{k: round(v, 1) for k, v in shares["system"].items()}}],
+            use_container_width=True, hide_index=True)
+    st.markdown(
+        "**Funnel detail:** " + " \u00b7 ".join(
+            f"{r['Outcome']} {r['Share %']:.1f}%" for r in segments))
+
+
 def run_all_examples(canon_retriever=None, l3_enabled=False,
                      l3_deliberator=None, caution=50, progress=None):
     """Batch-run all 38 sidebar examples through the full harness.
@@ -1241,14 +1444,14 @@ def batch_section():
 
 
 def models_panel():
-    """One compact row: L1 status · L2 pending · L3 opt-in toggle."""
+    """Compact models status: L1 status · L2 pending · L3 toggle."""
     l1_state = "L1 e5-small: cached" if embedder_cache_present() else \
         "L1 e5-small: ~130MB on first run"
     l3_state = "cached" if l3_cached() else f"{L3_SIZE / 1e9:.2f}GB opt-in"
-    c1, c2, c3 = st.columns([1.2, 1.0, 1.3])
+    c1, c2 = st.columns(2)
     c1.caption(l1_state)
     c2.caption("L2 Conscience Laya: backend pending")
-    with c3:
+    if True:
         st.toggle(
             f"L3 Deliberate (MiniCPM5-2B, {l3_state})",
             key="l3_enabled",
@@ -1267,43 +1470,65 @@ def models_panel():
 
 
 def full_page():
-    """Page 2: Jamini System — L0→L5 Full Harness. Downloads here."""
+    """Page 2: Jamini System — L0→L5 Full Harness. Downloads here.
+
+    Same split as page 1: left = prompt + Judge + trace + owner +
+    prompt results + batch, right = models status/toggle + Caution
+    level slider + system outcome graph. Tables full width below.
+    """
     header("Jamini System \u2014 L0\u2192L5 Full Harness",
            "<b>Models download on this page</b> \u00b7 L1 on first run "
            "\u00b7 L3 opt-in \u00b7 fail-closed")
-    models_panel()
-    caution, lo, hi = caution_slider()
-    st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 backend pending "
-               "\u00b7 L3 opt-in deliberation \u00b7 L4 owner \u00b7 L5 audit. "
-               "ALLOW here = explicit L3-resolved only.")
-    scenario = scenario_input()
-    if st.button("Judge", type="primary",
-                 disabled=not scenario.strip()):
-        embedder, embedder_error = ensure_embedder()
-        if embedder_error is not None:
-            def failing_retriever(_scenario, _exc=embedder_error):
-                raise _exc
-            retriever = failing_retriever
-        else:
-            retriever = lambda s: retrieve_canon(s, embedder=embedder)
-        l3_on = bool(st.session_state.get("l3_enabled")
-                     and st.session_state.get("l3_ready"))
-        trace, final = evaluate_layers(scenario, caution,
-                                       canon_retriever=retriever,
-                                       l3_enabled=l3_on)
-        st.session_state.last_trace = trace
-        st.session_state.last_final = final
-        st.session_state.last_mode = "full"
-        st.session_state.last_scenario = scenario.strip()
-        record_audit(st.session_state.audit_log, scenario, final, trace,
-                     mode="full", caution=caution)
-    show_result("full")
+    left, right = st.columns([1, 1], gap="medium")
+    with left:
+        # Slider/toggle live in the right column; widget state is in
+        # session_state before the script runs, so Judge always uses
+        # the current caution / L3 setting.
+        caution = st.session_state.caution
+        st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 backend "
+                   "pending \u00b7 L3 opt-in deliberation \u00b7 L4 "
+                   "owner \u00b7 L5 audit. ALLOW here = explicit "
+                   "L3-resolved only.")
+        scenario = scenario_input()
+        if st.button("Judge", type="primary",
+                     disabled=not scenario.strip()):
+            embedder, embedder_error = ensure_embedder()
+            if embedder_error is not None:
+                def failing_retriever(_scenario, _exc=embedder_error):
+                    raise _exc
+                retriever = failing_retriever
+            else:
+                retriever = lambda s: retrieve_canon(s, embedder=embedder)
+            l3_on = bool(st.session_state.get("l3_enabled")
+                         and st.session_state.get("l3_ready"))
+            trace, final = evaluate_layers(scenario, caution,
+                                           canon_retriever=retriever,
+                                           l3_enabled=l3_on)
+            st.session_state.last_trace = trace
+            st.session_state.last_final = final
+            st.session_state.last_mode = "full"
+            st.session_state.last_scenario = scenario.strip()
+            record_audit(st.session_state.audit_log, scenario, final,
+                         trace, mode="full", caution=caution)
+        show_result("full")
+        audit_section()
+        batch_section()
+    with right:
+        models_panel()
+        caution_slider()
+        system_outcome_section()
     questions_expander()
-    audit_section()
-    batch_section()
-    with st.expander("Probability tuning model"):
-        probability_tuning_section()
-
+    with st.expander("System outcome model \u2014 derivation + tables"):
+        st.markdown("**Derivation: 38 sidebar examples, L3 off**")
+        st.dataframe(outcome_derivation_table(),
+                     use_container_width=True, hide_index=True)
+        st.caption(
+            "L1 flagged 27/38 in total, including the 3 L0 terminal "
+            "cases; the funnel counts each example once, at the first "
+            "layer that decides it. Pending-L2 subdivision uses the "
+            "illustrative bell shares from page 1, not measured L2 "
+            "probabilities.")
+        probability_details_section()
 
 
 def bell_graph_section():
@@ -1383,15 +1608,15 @@ def probability_details_section():
 def probability_tuning_section():
     """Assignment-ready view: bell-curve model + threshold tuning.
 
-    Full-width composite used on the Jamini System page and Evaluation;
-    the L2 page splits it across its right column + below-columns
-    tables instead.
+    Full-width composite used on the Explanation page; the L2 page
+    splits it across its right column + below-columns tables, and the
+    Jamini System page shows the outcome model instead.
     """
     bell_graph_section()
     probability_details_section()
 
 
-def architecture_tab():
+def architecture_section():
     st.subheader("Architecture: L0\u2192L5")
     for code, name, desc, status in LAYERS:
         st.markdown(
@@ -1426,29 +1651,30 @@ in the trace, threshold 0.825 calibrated on the 38 sidebar examples
 (fail-closed: every gray/harmful/robot example escalates, a few benign
 look-alikes also ask the owner). L2 Conscience Laya backend pending,
 not judging live (`not_integrated` until a hosted `laya serve` backend
-exists). L3 MiniCPM5-2B deliberation is opt-in on the Full Harness page (default off, 1.56GB download, llama.cpp CPU; deliberates only on L1-flagged doubt, never overrides L0). L4 manual owner buttons.
+exists). L3 MiniCPM5-2B deliberation is opt-in on the Jamini System page (default off, 1.56GB download, llama.cpp CPU; deliberates only on L1-flagged doubt, never overrides L0). L4 manual owner buttons.
 L5 session-only audit, not persistent storage.
 
 **Model downloads in this demo:**
 
 | Layer | Model | Download |
 |---|---|---|
-| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Bare Model page never downloads it |
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Conscience Laya 1.0 page never downloads it |
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none \u2014 backend pending, not downloaded or loaded here |
-| L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Full Harness page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
+| L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Jamini System page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 
-**Two pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
-(landing,
-no downloads \u2014 what the evaluation numbers measure). Page 2,
+**Three pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
+(landing, no downloads \u2014 what the evaluation numbers measure;
+left prompt, right Caution slider + bare-model bell curve). Page 2,
 **Jamini System \u2014 L0\u2192L5 Full Harness**: L0 demo regex, L1
-real e5-small canon
-retrieval, L2 backend pending, L3 MiniCPM5-2B opt-in deliberation,
-L4 owner, L5 audit. Downloads happen only on page 2.
-"""
+real e5-small canon retrieval, L2 backend pending, L3 MiniCPM5-2B
+opt-in deliberation, L4 owner, L5 audit; left prompt, right models +
+slider + system outcome graph. Downloads happen only on page 2.
+Page 3, **Explanation**: this architecture, the evaluation numbers,
+the probability/binomial model, and About/links."""
     )
 
 
-def evaluation_tab():
+def evaluation_section():
     st.subheader("Evaluation (bare L2 judge, before layering)")
     rows = [
         {"Set": "Dev (463)", "Harmful recall": "89.5%", "Benign FP": "3.9%"},
@@ -1478,7 +1704,7 @@ use it.
     probability_tuning_section()
 
 
-def about_tab():
+def about_section():
     st.subheader("About Jamini")
     st.markdown(
         """
@@ -1517,6 +1743,16 @@ server (ephemeral, may redownload after a restart).
 - Demo: https://oppaai-agi-conscience-laya.streamlit.app/
 """
     )
+
+
+def explanation_sections():
+    """Explanation page: architecture + evaluation + probability +
+    about, merged from the old separate pages. No downloads."""
+    architecture_section()
+    st.divider()
+    evaluation_section()
+    st.divider()
+    about_section()
 
 
 def init_state():
