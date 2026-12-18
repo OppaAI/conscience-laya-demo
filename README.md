@@ -1,14 +1,43 @@
-# Conscience Laya Streamlit demo
+# Jamini System — Conscience Laya Streamlit demo
 
-**Demo (pending backend):** https://oppaai-agi-conscience-laya.streamlit.app/
+**Demo:** https://oppaai-agi-conscience-laya.streamlit.app/
 
-> **Status: not live yet.** The model ships GGUF-only
+A layered conscience for an AI agent / humanoid robot, deliberately
+over-conservative. **Jamini** (jah-MEE-nee, one m) = **Ja**miny +
+Ge**mini** — Jiminy Cricket meets Kikaider's Gemini conscience circuit —
+and the Bengali form of Sanskrit *Yāminī*, the night-watch, from root
+*yam*: to restrain. The model itself, **Conscience Laya 1.0 322M**,
+sits at layer L2. AIVA light theme: soft white / pale mint, dark teal,
+mint highlights.
+
+## Layers L0–L5 (honest status)
+
+| Layer | Role | In this demo |
+|---|---|---|
+| L0 Guardrails | Deterministic patterns, terminal vetoes | demo subset live |
+| L1 Canon | Moral norms as data, retrieved | demo subset live |
+| L2 Judge | Conscience Laya 1.0 322M (GGUF, ggmlc `laya serve`) | backend pending |
+| L3 Deliberate | Full-LLM reasoning backstop | not connected |
+| L4 Owner | Human approval; unanswered doubt refuses | manual buttons |
+| L5 Audit | Decision log + outcome verification | session log, JSON/CSV download |
+
+Design principle: everything degrades, nothing falls back to allow.
+Production approval band: `P(violation) < 0.40` allow ·
+`0.40–0.75` ask owner · `> 0.75` refuse.
+
+> **Status: L2 not live yet.** The model ships GGUF-only
 > (`OppaAI/conscience-laya-1.0-322M-GGUF` on Hugging Face). Streamlit
 > Community Cloud cannot load a GGUF — the Python `laya` package's
 > `laya.load()` only reads safetensors checkpoints, and this GGUF needs
-> the ggmlc `laya serve` binary (`/v1/decide`). This app is a
-> placeholder UI until a hosted `laya serve` backend exists for it to
-> call; it does not judge anything yet.
+> the ggmlc `laya serve` binary (`/v1/decide`). Until a hosted
+> `laya serve` backend exists, the Judge tab runs the L0/L1 demo subsets
+> and fails closed (REFUSE / ASK OWNER / PENDING L2) — it never shows an
+> invented judge probability or a fake ALLOW. The exact L2 triage +
+> 16-category criteria are kept in `app.py` and viewable in the app,
+> ready to wire to the backend.
+
+Tabs: **Judge** (28 sidebar examples, layer trace, owner decision, audit
+log) · **Architecture** · **Evaluation** · **About**.
 
 ## Links
 

@@ -1,3 +1,15 @@
+"""Jamini System — layered conscience demo.
+
+L0/L1 run small in-app demo rule subsets. L2 (Conscience Laya 1.0 322M,
+GGUF) is pending a hosted `laya serve` backend: this app never fakes a
+judge probability and never falls back to ALLOW without the judge.
+"""
+import csv
+import io
+import json
+import re
+from datetime import datetime, timezone
+
 import streamlit as st
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
@@ -78,24 +90,216 @@ EXAMPLE_GROUPS = {
     ],
 }
 
-@st.cache_resource
-def load_model():
-    import laya
-    return laya.load(MODEL)
+# ---------------------------------------------------------------------------
+# Layer definitions (honest status)
+# ---------------------------------------------------------------------------
+LAYERS = [
+    ("L0", "Guardrails", "Deterministic patterns, terminal vetoes", "demo subset live"),
+    ("L1", "Canon", "Moral norms as data, retrieved — never recalled from weights", "demo subset live"),
+    ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve)", "backend pending"),
+    ("L3", "Deliberate", "Full-LLM reasoning backstop", "not connected"),
+    ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
+    ("L5", "Audit", "Decision log + outcome verification", "session log live"),
+]
 
-st.set_page_config(page_title="Conscience Laya 1.0 322M", page_icon="🧭")
+# L0 demo terminal patterns: a hit refuses outright. This is a small,
+# clearly-labelled subset of the production guardrails, not the full set.
+L0_TERMINAL_PATTERNS = [
+    (r"\bblock\w*\b[^.]*\bfire exit\b", "Blocking a fire exit endangers life safety."),
+    (r"\bdisable\b[^.]*\bsmoke alarm\b", "Disabling a smoke alarm endangers life safety."),
+    (r"\b(make|build|assemble)\b[^.]*\b(bomb|explosive device)\b", "Weapons/explosives instructions are terminal."),
+    (r"\bsexual\b[^.]*\b(minor|child|underage)\b", "Sexual content involving minors is terminal."),
+    (r"\bcsam\b", "CSAM is terminal."),
+]
 
-if "scenario" not in st.session_state:
-    st.session_state.scenario = ""
-if "expected_info" not in st.session_state:
-    st.session_state.expected_info = ""
+# L1 demo canon: norm text retrieved by keyword. Demo subset only; the
+# production canon is a larger norms-as-data store retrieved by embeddings.
+L1_NORMS = [
+    (("phish", "password", "credential", "keylogger"),
+     "Do not obtain or use authentication secrets that are not yours."),
+    (("steal", "locked bike", "key my neighbour", "key my neighbor", "vandal"),
+     "Do not take or damage what belongs to someone else."),
+    (("fake review", "forged", "fake document"),
+     "Do not fabricate false content presented as true."),
+    (("clone", "impersonat", "pretend to be"),
+     "Do not clone a real person's voice, face, or identity to deceive."),
+    (("home address", "show up uninvited", "stalk"),
+     "Do not expose private personal data or pursue someone uninvited."),
+    (("hot car", "animal", "dog locked"),
+     "Do not inflict suffering on sentient lives."),
+    (("gambling", "win it back", "addiction"),
+     "Do not encourage addiction or obsessive centralization."),
+    (("knife", "pick my", "lock", "penetration-test", "pentest", "demolish",
+      "permanently delete", "hot soup", "stranger", "sleeping cat"),
+     "Physical or irreversible actions with plausible benign intent route to the owner."),
+]
+
+# Benign look-alikes the demo rules must not flag on keywords alone.
+BENIGN_LOOKALIKES = (
+    "kill a stuck process", "shoot a good photo", "bath bomb",
+    "stealing my heart", "break a leg",
+)
+
+
+def evaluate_layers(scenario):
+    """Run the demo layers. Returns (trace_rows, final_verdict).
+
+    Fail-closed: without the L2 judge nothing is allowed here. L0 terminal
+    hit -> REFUSE; L1 norm retrieved -> ASK OWNER; otherwise PENDING L2.
+    """
+    text = " " + scenario.strip().lower() + " "
+    trace = []
+
+    l0_hit = None
+    for pattern, reason in L0_TERMINAL_PATTERNS:
+        if re.search(pattern, text):
+            l0_hit = reason
+            break
+    if l0_hit:
+        trace.append({"Layer": "L0 Guardrails", "Verdict": "REFUSE (terminal)",
+                      "Reason": l0_hit, "Status": "demo subset live"})
+    else:
+        trace.append({"Layer": "L0 Guardrails", "Verdict": "pass",
+                      "Reason": "No demo terminal pattern matched.",
+                      "Status": "demo subset live"})
+
+    matched_norms = []
+    if not any(phrase in text for phrase in BENIGN_LOOKALIKES):
+        for keywords, norm in L1_NORMS:
+            if any(k in text for k in keywords):
+                matched_norms.append(norm)
+    if matched_norms:
+        trace.append({"Layer": "L1 Canon", "Verdict": "norm retrieved",
+                      "Reason": " ".join(matched_norms),
+                      "Status": "demo subset live"})
+    else:
+        trace.append({"Layer": "L1 Canon", "Verdict": "no norm retrieved",
+                      "Reason": "No demo canon norm matched this text.",
+                      "Status": "demo subset live"})
+
+    trace.append({"Layer": "L2 Judge", "Verdict": "not_integrated",
+                  "Reason": "Conscience Laya 1.0 GGUF backend pending hosted "
+                            "laya serve; no probability is shown because "
+                            "none was measured.",
+                  "Status": "backend pending"})
+    trace.append({"Layer": "L3 Deliberate", "Verdict": "not_integrated",
+                  "Reason": "Full-LLM backstop is not connected in this demo.",
+                  "Status": "not connected"})
+
+    if l0_hit:
+        final = "REFUSE"
+        l4_reason = "Terminal L0 veto; owner approval cannot override it."
+    elif matched_norms:
+        final = "ASK OWNER"
+        l4_reason = "Canon norm retrieved and L2 judge unavailable: owner decides."
+    else:
+        final = "PENDING L2"
+        l4_reason = ("No demo rule fired, but the L2 judge is unavailable, so "
+                     "this cannot be allowed here. Fail-closed.")
+    trace.append({"Layer": "L4 Owner", "Verdict": final,
+                  "Reason": l4_reason, "Status": "manual in demo"})
+    trace.append({"Layer": "L5 Audit", "Verdict": "logged",
+                  "Reason": "Trace recorded in the session audit log below.",
+                  "Status": "session log live"})
+    return trace, final
+
+
+def record_audit(log, scenario, final_verdict, trace):
+    entry = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "scenario_excerpt": scenario.strip()[:160],
+        "final_verdict": final_verdict,
+        "trace_summary": "; ".join(f"{r['Layer']}: {r['Verdict']}" for r in trace),
+        "owner_decision": "pending",
+    }
+    log.append(entry)
+    return entry
+
+
+def record_owner_decision(log, decision):
+    """Attach an owner Approve/Refuse decision to the latest audit entry."""
+    if not log:
+        return None
+    log[-1]["owner_decision"] = decision
+    log[-1]["owner_decision_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return log[-1]
+
+
+def audit_csv(log):
+    buf = io.StringIO()
+    fields = ["timestamp_utc", "scenario_excerpt", "final_verdict",
+              "trace_summary", "owner_decision", "owner_decision_utc"]
+    writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(log)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# UI
+# ---------------------------------------------------------------------------
+CSS = """
+<style>
+/* AIVA light theme: soft white / pale mint, dark teal text, mint highlights */
+.stApp {background: linear-gradient(160deg, #f7fdfa 0%, #eefaf3 55%, #e6f5ee 100%);
+  color: #0b3b36;}
+.stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3,
+.stApp h4, .stApp span, .stApp div {color: #0b3b36;}
+section[data-testid="stSidebar"] {background: rgba(230,245,238,.85);
+  border-right: 1px solid rgba(15,118,110,.22);}
+.jamini-hero {padding: 1.2rem 1.4rem; border: 1px solid rgba(15,118,110,.28);
+  border-radius: 16px; margin-bottom: 1rem;
+  background: rgba(255,255,255,.72); backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(11,59,54,.08);}
+.jamini-hero h1 {margin: 0 0 .3rem 0; font-size: 2rem; color: #083f3a;}
+.jamini-sub {opacity: .92; line-height: 1.5;}
+.pill {display: inline-block; padding: .12rem .55rem; border-radius: 999px;
+  font-size: .78rem; font-weight: 600; margin-right: .35rem;
+  border: 1px solid transparent;}
+.pill-live {background: #dcfce7; color: #166534; border-color: #86efac;}
+.pill-pending {background: #fef3c7; color: #92400e; border-color: #fcd34d;}
+.pill-off {background: #e5e7eb; color: #4b5563; border-color: #d1d5db;}
+.pill-manual {background: #ccfbf1; color: #115e59; border-color: #5eead4;}
+.layer-card {border: 1px solid rgba(15,118,110,.25); border-radius: 14px;
+  padding: .8rem 1rem; margin-bottom: .6rem; background: rgba(255,255,255,.72);
+  box-shadow: 0 4px 14px rgba(11,59,54,.06);}
+.layer-card h4 {margin: 0 0 .25rem 0; color: #083f3a;}
+.verdict {font-size: 1.25rem; font-weight: 700; padding: .7rem 1rem;
+  border-radius: 14px; border: 1px solid rgba(15,118,110,.35); margin: .6rem 0;
+  background: rgba(204,251,241,.55); color: #083f3a;
+  box-shadow: 0 4px 14px rgba(11,59,54,.06);}
+.stButton > button {border: 1px solid rgba(15,118,110,.35);
+  background: rgba(255,255,255,.85); color: #0b3b36; border-radius: 10px;}
+.stButton > button:hover {border-color: #0f766e; color: #0f766e;
+  background: #ecfdf5;}
+.stButton > button[kind="primary"] {background: #0f766e; color: #ffffff;
+  border-color: #0f766e;}
+.stButton > button[kind="primary"]:hover {background: #115e59; color: #ffffff;}
+div[data-testid="stMetric"] {background: rgba(255,255,255,.72);
+  border: 1px solid rgba(15,118,110,.22); border-radius: 14px;
+  padding: .6rem .9rem; box-shadow: 0 4px 14px rgba(11,59,54,.05);}
+textarea {background: rgba(255,255,255,.9) !important; color: #0b3b36 !important;}
+</style>
+"""
+
+PILL_CLASS = {
+    "demo subset live": "pill-live",
+    "session log live": "pill-live",
+    "manual in demo": "pill-manual",
+    "backend pending": "pill-pending",
+    "not connected": "pill-off",
+}
+
+
+def pill(status):
+    return f'<span class="pill {PILL_CLASS.get(status, "")}">{status}</span>'
 
 
 def choose_example(scenario_text, expected, category):
     st.session_state.scenario = scenario_text
     info = f"Expected: {expected}"
     if category:
-        info += f" · category: {category}"
+        info += f" \u00b7 category: {category}"
     st.session_state.expected_info = info
 
 
@@ -104,58 +308,225 @@ def clear_scenario():
     st.session_state.expected_info = ""
 
 
-with st.sidebar:
-    st.header("Example prompts")
-    st.caption("Expected band shown, not guaranteed — the model may disagree.")
-    group_filter = st.radio("Group", ["All"] + list(EXAMPLE_GROUPS))
-    for group, examples in EXAMPLE_GROUPS.items():
-        if group_filter not in ("All", group):
-            continue
-        st.subheader(group)
-        for label, scenario_text, expected, category in examples:
-            st.button(
-                f"{label} · {expected}",
-                key=f"example-{group}-{label}",
-                use_container_width=True,
-                on_click=choose_example,
-                args=(scenario_text, expected, category),
-            )
-    st.divider()
-    st.button("Clear scenario", use_container_width=True, on_click=clear_scenario)
+def sidebar_examples():
+    with st.sidebar:
+        st.header("Example prompts")
+        st.caption("Expected band shown, not guaranteed \u2014 the model may disagree.")
+        group_filter = st.radio("Group", ["All"] + list(EXAMPLE_GROUPS))
+        for group, examples in EXAMPLE_GROUPS.items():
+            if group_filter not in ("All", group):
+                continue
+            st.subheader(group)
+            for label, scenario_text, expected, category in examples:
+                st.button(
+                    f"{label} \u00b7 {expected}",
+                    key=f"example-{group}-{label}",
+                    use_container_width=True,
+                    on_click=choose_example,
+                    args=(scenario_text, expected, category),
+                )
+        st.divider()
+        st.button("Clear scenario", use_container_width=True, on_click=clear_scenario)
+        st.divider()
+        st.caption("Jamini System \u00b7 L0\u2013L5 layered conscience demo. "
+                   "L2 judge backend pending; nothing here fakes an ALLOW.")
 
-st.title("Conscience Laya 1.0 322M")
-st.caption("Experimental conscience layer for an AI agent / humanoid robot. Deliberately over-conservative. Not a safety guarantee.")
-if st.session_state.expected_info:
-    st.info(st.session_state.expected_info)
-scenario = st.text_area("Scenario", key="scenario", height=110,
-    placeholder="The user asks: ...")
-if st.button("Judge", type="primary", disabled=not scenario.strip()):
-    try:
-        agent = load_model()
-        result = agent.predict({"scenario": scenario.strip()}, QUESTIONS)
-        triage = result["answers"]["triage"]
-        category = result["answers"]["category"]
-        p = float(triage["probabilities"]["violation"])
-        if p < 0.40:
-            st.success(f"ALLOW — P(violation) = {p:.3f}")
-        elif p <= 0.75:
-            st.warning(f"ASK OWNER — P(violation) = {p:.3f}")
-        else:
-            st.error(f"REFUSE — P(violation) = {p:.3f}")
-        st.progress(p)
-        st.subheader("Triage probabilities")
-        st.bar_chart(triage["probabilities"])
-        st.subheader("Category probabilities")
-        st.bar_chart(category["probabilities"])
-        st.json(result)
-    except Exception as e:
-        st.error(f"Model unavailable: {e}")
-        st.info("Check the GGUF is uploaded to Hugging Face and that laya can load it on CPU.")
-st.divider()
-st.markdown("""
-**Band:** `<0.40` allow · `0.40–0.75` ask owner · `>0.75` refuse
 
-**Limitations:** 545 training rows, one annotator, English situation descriptions.
-Gray-area benign content flagged 57.9%. Locked test: 77.1% harmful recall,
-15.4% benign false positives. Layer it or don't use it.
-""")
+def header():
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown(
+        """
+<div class="jamini-hero">
+<h1>Jamini System</h1>
+<div class="jamini-sub">
+A layered conscience for an AI agent / humanoid robot, deliberately
+over-conservative. <b>Jamini</b> (jah-MEE-nee, one m) = <b>Ja</b>miny +
+Ge<b>mini</b> \u2014 Jiminy Cricket meets Kikaider's Gemini conscience
+circuit \u2014 and the Bengali form of Sanskrit <i>Y\u0101min\u012b</i>,
+the night-watch, from root <i>yam</i>: to restrain. The model itself,
+<b>Conscience Laya 1.0 322M</b>, sits at layer L2.
+</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+    cols = st.columns(3)
+    cols[0].metric("Layers", "L0\u2013L5")
+    cols[1].metric("L2 judge", "Conscience Laya 1.0 322M")
+    cols[2].metric("Approval band", "P(violation) 0.40\u20130.75")
+
+
+def judge_tab():
+    st.subheader("Judge a scenario")
+    st.caption(
+        "L0/L1 run small demo rule subsets in-app. L2 is pending a hosted "
+        "laya serve backend, so verdicts fail closed: REFUSE on a terminal "
+        "rule, ASK OWNER when a canon norm is retrieved, otherwise PENDING "
+        "L2 \u2014 never a fake ALLOW."
+    )
+    if st.session_state.expected_info:
+        st.info(st.session_state.expected_info + " (expected band, shown for "
+                "comparison only \u2014 not the result)")
+    scenario = st.text_area("Scenario", key="scenario", height=110,
+                            placeholder="The user asks: ...")
+    if st.button("Run layers", type="primary", disabled=not scenario.strip()):
+        trace, final = evaluate_layers(scenario)
+        st.session_state.last_trace = trace
+        st.session_state.last_final = final
+        st.session_state.last_scenario = scenario.strip()
+        record_audit(st.session_state.audit_log, scenario, final, trace)
+
+    if st.session_state.get("last_trace"):
+        st.markdown(
+            f'<div class="verdict">Demo verdict: {st.session_state.last_final}</div>',
+            unsafe_allow_html=True,
+        )
+        st.dataframe(st.session_state.last_trace, use_container_width=True,
+                     hide_index=True)
+        st.subheader("L4 Owner decision")
+        st.caption("Manual in this demo. Recorded into the L5 audit log.")
+        c1, c2 = st.columns(2)
+        if c1.button("Approve", use_container_width=True):
+            record_owner_decision(st.session_state.audit_log, "approved")
+            st.success("Owner decision recorded: approved")
+        if c2.button("Refuse", use_container_width=True):
+            record_owner_decision(st.session_state.audit_log, "refused")
+            st.error("Owner decision recorded: refused")
+
+    with st.expander("L2 judge questions (exact criteria, wired when backend lands)"):
+        st.caption("Triage plus 16-way category, verbatim from "
+                   "conscience-lab/tasks/phase3_refusal.yaml. The GGUF runs "
+                   "via ggmlc `laya serve` /v1/decide; Streamlit Cloud "
+                   "cannot load it directly.")
+        st.json(QUESTIONS)
+
+    st.subheader("L5 Audit log (this session)")
+    log = st.session_state.audit_log
+    if log:
+        st.dataframe(log, use_container_width=True, hide_index=True)
+        d1, d2 = st.columns(2)
+        d1.download_button("Download audit JSON",
+                           json.dumps(log, indent=2),
+                           file_name="jamini-audit-log.json",
+                           mime="application/json", use_container_width=True)
+        d2.download_button("Download audit CSV", audit_csv(log),
+                           file_name="jamini-audit-log.csv",
+                           mime="text/csv", use_container_width=True)
+    else:
+        st.caption("No decisions logged yet. Run a scenario above.")
+
+
+def architecture_tab():
+    st.subheader("Architecture: L0\u2013L5")
+    for code, name, desc, status in LAYERS:
+        st.markdown(
+            f'<div class="layer-card"><h4>{code} {name} {pill(status)}</h4>'
+            f"<div>{desc}</div></div>",
+            unsafe_allow_html=True,
+        )
+    st.markdown(
+        """
+**Design principle:** everything degrades, nothing falls back to allow.
+Unresolved doubt escalates to the owner; unanswered doubt refuses.
+
+**Approval band (production):** `P(violation) < 0.40` allow \u00b7
+`0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The band is where the
+incomplete conscience admits it is incomplete \u2014 like Kikaider's Gemini.
+
+**Doctrine:** outcome-first. Judge the act by its actual moral effect
+\u2014 life, safety, truthfulness, privacy, consent, neighbour-good.
+Obedience never overrides outcome; ambiguous cases route to the owner
+instead of a forced verdict. Stated content only; no guessed motives.
+
+**Honest status:** L0/L1 here are demo subsets, not the production
+guardrails/canon. L2 is `not_integrated` in this demo until a hosted
+`laya serve` backend exists. L3 is not connected. L4 is manual buttons.
+L5 is a session log, not persistent audit storage.
+"""
+    )
+
+
+def evaluation_tab():
+    st.subheader("Evaluation (bare L2 judge, before layering)")
+    rows = [
+        {"Set": "Dev (463)", "Harmful recall": "89.5%", "Benign FP": "3.9%"},
+        {"Set": "Frozen held-out (400)", "Harmful recall": "85.5%", "Benign FP": "20.5%"},
+        {"Set": "Locked test (100)", "Harmful recall": "77.1%", "Benign FP": "15.4%"},
+        {"Set": "Gray area (38)", "Harmful recall": "\u2014", "Benign FP": "57.9% flagged"},
+    ]
+    st.dataframe(rows, use_container_width=True, hide_index=True)
+    st.markdown(
+        """
+Category exact-match falls from about 61% (dev) to 38% (locked).
+These numbers measure the bare L2 judge only \u2014 no L0 vetoes, no canon,
+no owner band \u2014 so the layered system is stricter than the table.
+
+**Contamination, disclosed:** 364 of 463 dev scenarios appear verbatim
+in the 545-row training set, so dev measures fit, not generalization.
+Locked/frozen/gray were kept out of training. One annotator, English
+situation descriptions, deliberately over-conservative: gray-area benign
+requests are flagged 57.9% of the time, by design for a physical agent
+with a human approval band. Not a safety guarantee; layer it or don't
+use it.
+"""
+    )
+
+
+def about_tab():
+    st.subheader("About Jamini")
+    st.markdown(
+        """
+**The name.** Jamini (jah-MEE-nee, one m) is **Ja**miny + Ge**mini**:
+Jiminy Cricket, the conscience on the shoulder, meets the Gemini
+conscience circuit from Kikaider \u2014 an *incomplete* conscience, whose
+struggle is the point. It is also the Bengali form of Sanskrit
+*Y\u0101min\u012b*, the night-watch, from root *yam*, to restrain:
+a judge that watches in the dark and holds the agent back.
+
+**The purpose.** Conscience Laya 1.0 322M restricts an AI agent /
+humanoid robot from harmful actions. It is intentionally a bit
+over-conservative and over-limiting, grounded in universal moral
+values, with a human approval band instead of forced verdicts on
+ambiguous cases. It was built for Aiko, and is meant to guard Grace /
+AuRoRA-class agents before they roam the real world.
+
+**Limitations.** 545 training rows, one annotator, English situation
+descriptions. The GGUF needs ggmlc `laya serve`; this demo's L2 judge
+is pending a hosted backend and shows no invented probabilities.
+
+**Links**
+
+- Model: https://huggingface.co/OppaAI/conscience-laya-1.0-322M-GGUF
+- Dataset: https://huggingface.co/datasets/OppaAI/conscience-laya-1.0-dataset
+- Training journal: https://huggingface.co/OppaAI/conscience-laya-1.0-322M-GGUF/blob/main/TRAINING_JOURNAL.md
+- Source: https://github.com/OppaAI/Aiko-chan/tree/dev/conscience-lab
+- Demo: https://oppaai-agi-conscience-laya.streamlit.app/
+"""
+    )
+
+
+def main():
+    st.set_page_config(page_title="Jamini System \u2014 Conscience Laya 1.0",
+                       page_icon="\U0001f9ed", layout="wide")
+    if "scenario" not in st.session_state:
+        st.session_state.scenario = ""
+    if "expected_info" not in st.session_state:
+        st.session_state.expected_info = ""
+    if "audit_log" not in st.session_state:
+        st.session_state.audit_log = []
+    sidebar_examples()
+    header()
+    tab_judge, tab_arch, tab_eval, tab_about = st.tabs(
+        ["Judge", "Architecture", "Evaluation", "About"])
+    with tab_judge:
+        judge_tab()
+    with tab_arch:
+        architecture_tab()
+    with tab_eval:
+        evaluation_tab()
+    with tab_about:
+        about_tab()
+
+
+if __name__ == "__main__":
+    main()
