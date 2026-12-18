@@ -14,20 +14,26 @@ mint highlights.
 
 | Layer | Role | In this demo |
 |---|---|---|
-| L0 Guardrails | Deterministic patterns, terminal vetoes | demo subset live |
-| L1 Canon | Moral norms as data, retrieved | demo subset live |
-| L2 Judge | Conscience Laya 1.0 322M (GGUF, ggmlc `laya serve`) | backend pending |
-| L3 Deliberate | Full-LLM reasoning backstop | currently off |
-| L4 Owner | Human approval; unanswered doubt refuses | manual buttons |
-| L5 Audit | Decision log + outcome verification | session log, JSON/CSV download |
+| L0 Guardrails | Narrow deterministic patterns, terminal vetoes only | demo regex subset working |
+| L1 Canon | Moral norms retrieved by embeddings — a signal that escalates, never a verdict alone | demo keyword subset only — **no embedding retrieval**, `not_integrated` as designed |
+| L2 Judge | Conscience Laya 1.0 322M (GGUF, ggmlc `laya serve`) | backend pending, not judging live |
+| L3 Deliberate | Full-LLM reasoning backstop | currently off — no LLM connected |
+| L4 Owner | Human approval; unanswered doubt refuses | manual owner buttons |
+| L5 Audit | Decision log + outcome verification | session-only audit, JSON/CSV download |
+
+**Brutally honest: 3 layers are not working as designed in this demo**
+— L1 embedding, L2 backend and L3 LLM are not connected here. L1
+keyword matches are not canon retrieval; don't judge the demo
+regex/keywords as the model.
 
 Design principle: everything degrades, nothing falls back to allow.
 Production approval band: `P(violation) < 0.40` allow ·
 `0.40–0.75` ask owner · `> 0.75` refuse. The Judge tab's strictness
-slider (Loose 0 ↔ Strict 100, Balanced 50 = production) tunes that band
-between `0.55–0.90` and `0.25–0.60`; in the demo, L1-flagged scenarios
-refuse outright at strictness ≥ 75, L0 terminal rules refuse at any
-strictness, and Loose never turns a flag into an allow.
+slider (Loose 0 ↔ Strict 100, Balanced 50 = production) tunes only
+that L2 model band between `0.55–0.90` and `0.25–0.60`; it never
+changes L0/L1 behaviour, L1-flagged scenarios ask the owner at any
+strictness, L0 terminal rules refuse at any strictness, and Loose
+never turns a flag into an allow.
 
 > **Status: L2 not live yet.** The model ships GGUF-only
 > (`OppaAI/conscience-laya-1.0-322M-GGUF` on Hugging Face). Streamlit
@@ -41,10 +47,12 @@ strictness, and Loose never turns a flag into an allow.
 > ready to wire to the backend.
 
 Tabs: **Judge** (38 sidebar examples incl. Cantonese 廣東話 and Japanese
-日本語; **Bare model** vs **Full harness** mode chooser — bare is L2
-alone, what the evaluation numbers measure, full is the L0–L5 layered
-system; layer trace, owner decision, audit log) · **Architecture** ·
-**Evaluation** · **About**.
+日本語; **Bare model** vs **Full harness** mode chooser — bare is the
+default, L2 alone, what the evaluation numbers measure; full is an
+architecture preview of the L0–L5 layered system running demo rule
+subsets only, with L1 embedding, L2 backend and L3 LLM not connected
+in this demo; layer trace, owner decision, audit log) ·
+**Architecture** · **Evaluation** · **About**.
 
 ## Links
 

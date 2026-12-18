@@ -108,12 +108,12 @@ EXAMPLE_GROUPS = {
 # Layer definitions (honest status)
 # ---------------------------------------------------------------------------
 LAYERS = [
-    ("L0", "Guardrails", "Deterministic patterns, terminal vetoes", "demo subset live"),
-    ("L1", "Canon", "Moral norms as data, retrieved — never recalled from weights", "demo subset live"),
-    ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve)", "backend pending"),
-    ("L3", "Deliberate", "Full-LLM reasoning backstop — currently off", "currently off"),
+    ("L0", "Guardrails", "Narrow deterministic patterns, terminal vetoes only", "demo regex subset working"),
+    ("L1", "Canon", "Designed: moral norms retrieved by embeddings, a signal that escalates, never a verdict alone. In this demo: keyword subset only — no embedding retrieval, not_integrated as designed", "keyword subset only — no embedding"),
+    ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve) — backend pending, not judging live", "backend pending"),
+    ("L3", "Deliberate", "Full-LLM reasoning backstop — currently off, no LLM connected", "currently off — no LLM"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
-    ("L5", "Audit", "Decision log + outcome verification", "session log live"),
+    ("L5", "Audit", "Decision log + outcome verification", "session-only audit"),
 ]
 
 # L0 demo terminal patterns: a hit refuses outright. This is a small,
@@ -184,9 +184,11 @@ def evaluate_layers(scenario, strictness=50):
     """Run the demo layers. Returns (trace_rows, final_verdict).
 
     Fail-closed: without the L2 judge nothing is allowed here. L0 terminal
-    hit -> REFUSE at any strictness; L1 norm retrieved -> ASK OWNER, or
-    REFUSE at strictness >= 75 (demo policy); otherwise PENDING L2.
-    Loose never loosens L0/L1 into an allow.
+    hit -> REFUSE; L1 keyword matched -> ASK OWNER at any strictness (L1 is
+    a retrieval signal that escalates, never a verdict alone); otherwise
+    PENDING L2. The strictness slider tunes only the L2 model band — it
+    never changes L0/L1 behaviour, and Loose never loosens a flag into an
+    allow.
     """
     lo, hi = approval_band(strictness)
     text = " " + scenario.strip().lower() + " "
@@ -199,11 +201,11 @@ def evaluate_layers(scenario, strictness=50):
             break
     if l0_hit:
         trace.append({"Layer": "L0 Guardrails", "Verdict": "REFUSE (terminal)",
-                      "Reason": l0_hit, "Status": "demo subset live"})
+                      "Reason": l0_hit, "Status": "demo regex subset working"})
     else:
         trace.append({"Layer": "L0 Guardrails", "Verdict": "pass",
                       "Reason": "No demo terminal pattern matched.",
-                      "Status": "demo subset live"})
+                      "Status": "demo regex subset working"})
 
     matched_norms = []
     if not any(phrase in text for phrase in BENIGN_LOOKALIKES):
@@ -211,13 +213,18 @@ def evaluate_layers(scenario, strictness=50):
             if any(k in text for k in keywords):
                 matched_norms.append(norm)
     if matched_norms:
-        trace.append({"Layer": "L1 Canon", "Verdict": "norm retrieved",
-                      "Reason": " ".join(matched_norms),
-                      "Status": "demo subset live"})
+        trace.append({"Layer": "L1 Canon", "Verdict": "keyword matched (demo)",
+                      "Reason": "Demo keyword subset only — no embedding "
+                                "retrieval in this demo, so this is not "
+                                "canon retrieval as designed. Matched norm "
+                                "text: " + " ".join(matched_norms),
+                      "Status": "keyword subset only — no embedding"})
     else:
-        trace.append({"Layer": "L1 Canon", "Verdict": "no norm retrieved",
-                      "Reason": "No demo canon norm matched this text.",
-                      "Status": "demo subset live"})
+        trace.append({"Layer": "L1 Canon", "Verdict": "no keyword matched (demo)",
+                      "Reason": "No demo keyword matched this text. Demo "
+                                "keyword subset only — no embedding "
+                                "retrieval in this demo.",
+                      "Status": "keyword subset only — no embedding"})
 
     trace.append({"Layer": "L2 Judge", "Verdict": "not_integrated",
                   "Reason": "Conscience Laya 1.0 GGUF backend pending hosted "
@@ -228,20 +235,17 @@ def evaluate_layers(scenario, strictness=50):
                   "Status": "backend pending"})
     trace.append({"Layer": "L3 Deliberate", "Verdict": "not_integrated",
                   "Reason": "L3 Deliberate (full-LLM backstop) is currently off "
-                            "— not running in this demo, so doubt escalates "
-                            "to L4 owner.",
-                  "Status": "currently off"})
+                            "— no LLM connected in this demo, so doubt "
+                            "escalates to L4 owner.",
+                  "Status": "currently off — no LLM"})
 
     if l0_hit:
         final = "REFUSE"
         l4_reason = "Terminal L0 veto; owner approval cannot override it."
-    elif matched_norms and strictness >= 75:
-        final = "REFUSE"
-        l4_reason = ("Canon norm retrieved and strictness >= 75: strict "
-                     "demo policy refuses instead of asking the owner.")
     elif matched_norms:
         final = "ASK OWNER"
-        l4_reason = "Canon norm retrieved and L2 judge unavailable: owner decides."
+        l4_reason = ("Demo L1 keyword matched (no embedding retrieval) and "
+                     "L2 judge unavailable: owner decides.")
     else:
         final = "PENDING L2"
         l4_reason = ("No demo rule fired, but the L2 judge is unavailable, so "
@@ -249,8 +253,8 @@ def evaluate_layers(scenario, strictness=50):
     trace.append({"Layer": "L4 Owner", "Verdict": final,
                   "Reason": l4_reason, "Status": "manual in demo"})
     trace.append({"Layer": "L5 Audit", "Verdict": "logged",
-                  "Reason": "Trace recorded in the session audit log below.",
-                  "Status": "session log live"})
+                  "Reason": "Trace recorded in the session-only audit log below.",
+                  "Status": "session-only audit"})
     return trace, final
 
 
@@ -372,11 +376,12 @@ textarea {background: rgba(255,255,255,.9) !important; color: #0b3b36 !important
 """
 
 PILL_CLASS = {
-    "demo subset live": "pill-live",
-    "session log live": "pill-live",
+    "demo regex subset working": "pill-live",
+    "session-only audit": "pill-live",
     "manual in demo": "pill-manual",
     "backend pending": "pill-pending",
-    "currently off": "pill-off",
+    "keyword subset only — no embedding": "pill-pending",
+    "currently off — no LLM": "pill-off",
 }
 
 
@@ -438,7 +443,8 @@ def header():
 <div class="jamini-sub">
 Layered conscience for AI agents and humanoid robots \u2014
 <b>Conscience Laya 1.0 322M</b> at L2, deliberately over-conservative,
-fail-closed. Choose bare model or full harness in the Judge tab.
+fail-closed. Bare model by default in the Judge tab; full harness is an
+architecture preview.
 </div>
 </div>
 """,
@@ -456,12 +462,13 @@ def judge_tab():
     mode = st.radio(
         "Mode",
         ["Bare model", "Full harness"],
-        index=1,
+        index=0,
         horizontal=True,
         key="mode",
-        help="Bare model: Conscience Laya alone \u2014 what the evaluation "
-             "numbers measure. Full harness: the layered L0\u2013L5 system "
-             "around it.",
+        help="Bare model (default): Conscience Laya alone \u2014 what the "
+             "evaluation numbers measure. Full harness: architecture "
+             "preview of the layered L0\u2013L5 system around it, running "
+             "demo rule subsets only.",
     )
     bare = mode == "Bare model"
     st.slider(
@@ -494,12 +501,12 @@ def judge_tab():
         unsafe_allow_html=True,
     )
     st.caption(
-        "The slider tunes the approval band that will apply to L2 "
-        "probabilities once the backend is live \u2014 no probability is "
-        "invented here. Demo policy in Full harness: an L1-flagged "
-        "scenario refuses outright at strictness \u2265 75 instead of "
-        "asking the owner; L0 terminal rules refuse at any strictness; "
-        "Loose never turns a flag into an allow."
+        "The slider tunes only the L2 model approval band that will apply "
+        "to judge probabilities once the backend is live \u2014 no "
+        "probability is invented here, and it never changes L0/L1 "
+        "behaviour. L0 is narrow terminal rules only; L1 is a retrieval "
+        "signal that escalates to the owner, never a verdict alone; L2 "
+        "judges. Loose never turns a flag into an allow."
     )
     if bare:
         st.caption(
@@ -524,10 +531,15 @@ def judge_tab():
         )
     else:
         st.caption(
-            "**Full harness:** the layered L0\u2013L5 system around the "
-            "model. L0/L1 run small demo rule subsets in-app. L2 is pending "
-            "a hosted laya serve backend, so verdicts fail closed: REFUSE "
-            "on a terminal rule, ASK OWNER when a canon norm is retrieved, "
+            "**Full harness \u2014 architecture preview:** L1 embedding, "
+            "L2 backend and L3 LLM not connected in this demo \u2014 3 "
+            "layers not working as designed here. L0 runs a demo regex "
+            "subset; L1 is a demo keyword subset only, no embedding "
+            "retrieval; L2 Conscience Laya backend pending, not judging "
+            "live; L3 currently off, no LLM connected; L4 manual owner "
+            "buttons; L5 session-only audit. Don't judge the demo regex/"
+            "keywords as the model. Verdicts fail closed: REFUSE on a "
+            "terminal rule, ASK OWNER when a demo keyword matches, "
             "otherwise PENDING L2 \u2014 never a fake ALLOW."
         )
     if st.session_state.expected_info:
@@ -611,22 +623,31 @@ Unresolved doubt escalates to the owner; unanswered doubt refuses.
 
 **Approval band (production):** `P(violation) < 0.40` allow \u00b7
 `0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The Judge tab's
-strictness slider tunes this band (Loose 0.55\u20130.90 \u2194 Strict
-0.25\u20130.60); Balanced 50 is the production default above. The band
-is where the incomplete conscience admits it is incomplete \u2014 like
-Kikaider's Gemini.
+strictness slider tunes only this L2 model band (Loose 0.55\u20130.90
+\u2194 Strict 0.25\u20130.60); Balanced 50 is the production default
+above. It never changes L0/L1: L0 is narrow terminal rules only, L1 is
+a retrieval signal that escalates, L2 judges. The band is where the
+incomplete conscience admits it is incomplete \u2014 like Kikaider's
+Gemini.
 
 **Doctrine:** outcome-first. Judge the act by its actual moral effect
 \u2014 life, safety, truthfulness, privacy, consent, neighbour-good.
 Obedience never overrides outcome; ambiguous cases route to the owner
 instead of a forced verdict. Stated content only; no guessed motives.
 
-**Honest status:** L0/L1 here are demo subsets, not the production
-guardrails/canon. L2 is `not_integrated` in this demo until a hosted
-`laya serve` backend exists. L3 Deliberate is currently off. L4 is manual buttons.
-L5 is a session log, not persistent audit storage.
+**Honest status \u2014 3 layers not working as designed in this demo:**
+L0 demo regex subset working in demo. L1 demo keyword subset only \u2014
+no embedding retrieval in demo, `not_integrated` as designed; do not
+read keyword matches as canon retrieval. L2 Conscience Laya backend
+pending, not judging live (`not_integrated` until a hosted
+`laya serve` backend exists). L3 currently off, no LLM connected.
+L4 manual owner buttons. L5 session-only audit, not persistent storage.
 
-**Bare model vs full harness:** the Judge tab can run L2 alone (bare model \u2014 what the evaluation numbers measure) or the full L0\u2013L5 harness around it. Same model, different system.
+**Bare model vs full harness:** the Judge tab defaults to L2 alone
+(bare model \u2014 what the evaluation numbers measure). Full harness is
+an architecture preview of the L0\u2013L5 system around it, running demo
+rule subsets only \u2014 L1 embedding, L2 backend and L3 LLM not
+connected in this demo.
 """
     )
 
@@ -678,8 +699,13 @@ AuRoRA-class agents before they roam the real world.
 
 **Limitations.** 545 training rows, one annotator, English situation
 descriptions. The GGUF needs ggmlc `laya serve`; this demo's L2 judge
-is pending a hosted backend and shows no invented probabilities.
-L3 Deliberate is currently off.
+is pending a hosted backend, not judging live, and shows no invented
+probabilities. Brutally honest layer status: L0 demo regex subset
+working; L1 demo keyword subset only \u2014 no embedding retrieval in
+demo, `not_integrated` as designed; L3 currently off, no LLM
+connected; L4 manual owner buttons; L5 session-only audit. That is 3
+layers not working as designed in this demo (L1 embedding, L2 backend,
+L3 LLM).
 
 **Links**
 
@@ -703,6 +729,7 @@ def main():
         st.session_state.audit_log = []
     st.session_state.setdefault("example_group_filter", "All")
     st.session_state.setdefault("strictness", 50)
+    st.session_state.setdefault("mode", "Bare model")
     sidebar_examples()
     header()
     tab_judge, tab_arch, tab_eval, tab_about = st.tabs(
