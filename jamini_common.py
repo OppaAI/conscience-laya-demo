@@ -1,7 +1,8 @@
 """Jamini System — shared code for the two-page conscience demo.
 
-Page 1 (app.py, landing): Bare Model — L2 Judge only. No downloads.
-Page 2 (pages/full_harness.py): Full Harness — L0→L5. Model downloads
+Page 1 (app.py, landing): Conscience Laya 1.0 — L2 Judge only.
+No downloads. Page 2 (pages/full_harness.py): Jamini System —
+L0→L5 Full Harness. Model downloads
 happen only on that page: L1 multilingual-e5-small canon retrieval
 (~130MB, first run) and opt-in L3 MiniCPM5-2B deliberation
 (Q4_K_M GGUF, 1.56GB, llama.cpp CPU, default off).
@@ -1005,8 +1006,8 @@ def sidebar_examples():
         st.divider()
         st.button("Clear scenario", use_container_width=True, on_click=clear_scenario)
         st.divider()
-        st.caption("Jamini System \u00b7 Bare Model (L2) page downloads "
-                   "nothing. Full Harness (L0-L5) page downloads its "
+        st.caption("Conscience Laya 1.0 (L2) page downloads "
+                   "nothing. Jamini System (L0-L5) page downloads its "
                    "models there. L2 judge backend pending.")
 
 
@@ -1073,7 +1074,7 @@ def show_result(mode):
                  hide_index=True)
     if mode == "bare":
         st.caption("Owner Approve/Refuse is harness layer L4 \u2014 open "
-                   "the Full Harness (L0-L5) page for it. This bare run "
+                   "the Jamini System (L0-L5) page for it. This bare run "
                    "was still recorded in the audit log below (mode=bare).")
     else:
         st.subheader("L4 Owner decision")
@@ -1114,9 +1115,9 @@ def audit_section():
 
 
 def bare_page():
-    """Page 1: Bare Model — L2 Judge only. No downloads, ever."""
-    header("Bare Model \u2014 L2 Judge only",
-           "Conscience Laya 1.0 322M alone \u00b7 <b>no downloads</b> "
+    """Page 1: Conscience Laya 1.0 — L2 Judge only. No downloads."""
+    header("Conscience Laya 1.0 \u2014 L2 Judge only",
+           "322M bare model alone \u00b7 <b>no downloads</b> "
            "\u00b7 backend pending, run returns PENDING L2")
     caution, lo, hi = caution_slider()
     st.caption(f"L2 two-question schema (triage + 16 categories) \u00b7 "
@@ -1207,8 +1208,8 @@ def models_panel():
 
 
 def full_page():
-    """Page 2: Full Harness — L0→L5. Downloads only happen here."""
-    header("Full Harness \u2014 L0\u2192L5",
+    """Page 2: Jamini System — L0→L5 Full Harness. Downloads here."""
+    header("Jamini System \u2014 L0\u2192L5 Full Harness",
            "<b>Models download on this page</b> \u00b7 L1 on first run "
            "\u00b7 L3 opt-in \u00b7 fail-closed")
     models_panel()
@@ -1352,9 +1353,11 @@ L5 session-only audit, not persistent storage.
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none \u2014 backend pending, not downloaded or loaded here |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Full Harness page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 
-**Two pages:** Page 1, **Bare Model \u2014 L2 Judge only** (landing,
+**Two pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
+(landing,
 no downloads \u2014 what the evaluation numbers measure). Page 2,
-**Full Harness \u2014 L0\u2192L5**: L0 demo regex, L1 real e5-small canon
+**Jamini System \u2014 L0\u2192L5 Full Harness**: L0 demo regex, L1
+real e5-small canon
 retrieval, L2 backend pending, L3 MiniCPM5-2B opt-in deliberation,
 L4 owner, L5 audit. Downloads happen only on page 2.
 """
@@ -1415,8 +1418,8 @@ working; L1 real canon retrieval working with multilingual-e5-small
 on CPU (demo embedder, not production harrier-oss-v1-270m); L3
 MiniCPM5-2B deliberation opt-in (default off); L4 manual owner
 buttons; L5 session-only audit. Only L2 is not working as designed
-here when L3 is enabled. Model downloads (Full Harness page only;
-Bare Model page downloads nothing): L1 e5-small ~130MB on first run;
+here when L3 is enabled. Model downloads (Jamini System page only;
+Conscience Laya 1.0 page downloads nothing): L1 e5-small ~130MB on first run;
 L2 Conscience Laya backend pending, no download; L3 MiniCPM5-2B
 Q4_K_M 1.56GB opt-in on first enable. Caches live on the Streamlit
 server (ephemeral, may redownload after a restart).

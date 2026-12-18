@@ -25,7 +25,7 @@ is enabled) — its backend is not connected. L1 is real canon
 retrieval: norms in `canon.json` embedded with
 `intfloat/multilingual-e5-small` via fastembed ONNX on CPU (quantized
 build, ~130MB download from Hugging Face on first full-harness run,
-then cached; weights are not in this repo; the Bare Model page never
+then cached; weights are not in this repo; the Conscience Laya 1.0 page never
 loads it). Threshold 0.825, calibrated on the 38 sidebar examples
 with the real model — fail-closed: all 24 gray/harmful/robot examples
 escalate, 3 of 14 benign also ask the owner. If the embedder download
@@ -36,9 +36,9 @@ ASK OWNER; there is no keyword fallback dressed up as embedding.
 
 | Layer | Model | Download |
 |---|---|---|
-| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Run layers (Full Harness page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Bare Model page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Run layers (Jamini System page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Conscience Laya 1.0 page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none — backend pending, not downloaded or loaded here |
-| L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (`openbmb/MiniCPM5-2B-GGUF`, Apache 2.0) via llama-cpp-python 0.3.38 prebuilt CPU wheel | **1.56GB opt-in download** on first enable (Full Harness page only, default off), real MB/% progress bar, size + SHA-256 verified, cached on the Streamlit server (ephemeral — may redownload after a restart); weights not in this repo |
+| L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (`openbmb/MiniCPM5-2B-GGUF`, Apache 2.0) via llama-cpp-python 0.3.38 prebuilt CPU wheel | **1.56GB opt-in download** on first enable (Jamini System page only, default off), real MB/% progress bar, size + SHA-256 verified, cached on the Streamlit server (ephemeral — may redownload after a restart); weights not in this repo |
 
 Design principle: everything degrades, nothing falls back to allow.
 Production approval band: `P(violation) < 0.40` allow ·
@@ -53,7 +53,7 @@ never turns a flag into an allow.
 > Community Cloud cannot load a GGUF — the Python `laya` package's
 > `laya.load()` only reads safetensors checkpoints, and this GGUF needs
 > the ggmlc `laya serve` binary (`/v1/decide`). Until a hosted
-> `laya serve` backend exists, the Full Harness page runs L0 demo
+> `laya serve` backend exists, the Jamini System page runs L0 demo
 > regex + L1 e5-small canon retrieval (+ opt-in L3 MiniCPM5-2B
 > deliberation on flagged doubt) and fails closed (REFUSE / ASK
 > OWNER / PENDING L2; ALLOW only as an explicit L3-resolved
@@ -68,9 +68,11 @@ never turns a flag into an allow.
 
 Pages (sidebar nav; 38 sidebar examples incl. Cantonese 廣東話 and
 Japanese 日本語, shared scenario/caution/audit state):
-**Bare Model (L2)** — landing/default, heading “Bare Model — L2 Judge
-only”, no downloads, what the evaluation numbers measure ·
-**Full Harness (L0-L5)** — heading “Full Harness — L0→L5”, compact
+**Conscience Laya 1.0 (L2)** — landing/default, heading “Conscience
+Laya 1.0 — L2 Judge only”, no downloads, what the evaluation numbers
+measure ·
+**Jamini System (L0-L5)** — heading “Jamini System — L0→L5 Full
+Harness”, compact
 models row (L1 status · L2 pending · L3 opt-in toggle), downloads
 only here, layer trace, owner decision, audit log ·
 **Architecture** · **Evaluation** · **About**.
@@ -105,7 +107,7 @@ scrolling past intro text to reach them.
 - **Prompt results**: every session run (scenario, page/mode, caution,
   band, L1 top norms, L3 verdict/reason, final, timestamp) in the L5
   audit table with CSV/JSON download.
-- **Batch**: “Run all 38 examples” on the Full Harness page produces
+- **Batch**: “Run all 38 examples” on the Jamini System page produces
   example/group/expected/L1 score/L3 verdict/final/match + CSV export.
   Batch never auto-downloads MiniCPM; L3 on/off is labelled in export.
 - Methodology: L1 threshold 0.825, calibration 24/24 flag targets,

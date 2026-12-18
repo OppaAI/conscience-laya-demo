@@ -1,4 +1,4 @@
-"""Page 2: Full Harness — L0→L5. Model downloads happen only here.
+"""Page 2: Jamini System — L0→L5 Full Harness. Downloads only here.
 
 Sidebar label comes from this filename via st.navigation in app.py is
 not used; Streamlit's pages/ mechanism labels it from the filename, so
@@ -18,7 +18,7 @@ import jamini_common as jc  # noqa: E402
 
 def main():
     try:
-        st.set_page_config(page_title="Jamini System — Full Harness (L0-L5)",
+        st.set_page_config(page_title="Jamini System \u2014 L0\u2192L5 Full Harness",
                            page_icon="\U0001f9ed", layout="wide")
     except st.errors.StreamlitAPIException:
         pass  # entrypoint already set it
