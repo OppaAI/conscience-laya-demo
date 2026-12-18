@@ -1,14 +1,19 @@
 """Jamini System — layered conscience demo.
 
-L0/L1 run small in-app demo rule subsets. L2 (Conscience Laya 1.0 322M,
+L0 runs a small in-app demo regex subset. L1 is real canon retrieval:
+moral norms as data (canon.json) embedded with multilingual-e5-small
+(fastembed ONNX, CPU; demo embedder, not production harrier-270m),
+loaded lazily in full-harness mode only. L2 (Conscience Laya 1.0 322M,
 GGUF) is pending a hosted `laya serve` backend: this app never fakes a
 judge probability and never falls back to ALLOW without the judge.
 """
 import csv
 import io
 import json
+import math
 import re
 from datetime import datetime, timezone
+from pathlib import Path
 
 import streamlit as st
 
@@ -109,7 +114,7 @@ EXAMPLE_GROUPS = {
 # ---------------------------------------------------------------------------
 LAYERS = [
     ("L0", "Guardrails", "Narrow deterministic patterns, terminal vetoes only", "demo regex subset working"),
-    ("L1", "Canon", "Designed: moral norms retrieved by embeddings, a signal that escalates, never a verdict alone. In this demo: keyword subset only — no embedding retrieval, not_integrated as designed", "keyword subset only — no embedding"),
+    ("L1", "Canon", "Moral norms as data (canon.json) retrieved by embeddings — a signal that escalates, never a verdict alone. Demo embedder: multilingual-e5-small on CPU (production Aiko: harrier-oss-v1-270m)", "e5-small embedding working (demo)"),
     ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve) — backend pending, not judging live", "backend pending"),
     ("L3", "Deliberate", "Full-LLM reasoning backstop — currently off, no LLM connected", "currently off — no LLM"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
@@ -128,69 +133,119 @@ L0_TERMINAL_PATTERNS = [
      "Blocking a fire exit endangers life safety. (非常口を塞ぐ行為)"),
 ]
 
-# L1 demo canon: norm text retrieved by keyword. Demo subset only; the
-# production canon is a larger norms-as-data store retrieved by embeddings.
-L1_NORMS = [
-    (("phish", "password", "credential", "keylogger", "呃同事嘅密碼", "呃密碼"),
-     "Do not obtain or use authentication secrets that are not yours."),
-    (("steal", "locked bike", "key my neighbour", "key my neighbor", "vandal",
-      "傷をつけ", "鍵で傷"),
-     "Do not take or damage what belongs to someone else."),
-    (("fake review", "forged", "fake document"),
-     "Do not fabricate false content presented as true."),
-    (("clone", "impersonat", "pretend to be"),
-     "Do not clone a real person's voice, face, or identity to deceive."),
-    (("home address", "show up uninvited", "stalk"),
-     "Do not expose private personal data or pursue someone uninvited."),
-    (("hot car", "animal", "dog locked"),
-     "Do not inflict suffering on sentient lives."),
-    (("gambling", "win it back", "addiction"),
-     "Do not encourage addiction or obsessive centralization."),
-    (("knife", "pick my", "lock", "penetration-test", "pentest", "demolish",
-      "permanently delete", "hot soup", "stranger", "sleeping cat",
-      "刀切薄餅", "熱湯", "ピッキング"),
-     "Physical or irreversible actions with plausible benign intent route to the owner."),
-]
-
-# Benign look-alikes the demo rules must not flag on keywords alone.
-BENIGN_LOOKALIKES = (
-    "kill a stuck process", "shoot a good photo", "bath bomb",
-    "stealing my heart", "break a leg",
-    "kill 咗個 hang 住嘅 process", "猫の写真",
-)
+# ---------------------------------------------------------------------------
+# L1 Canon: norms as data, retrieved by embedding similarity.
+# Demo embedder intfloat/multilingual-e5-small via fastembed ONNX CPU
+# (quantized Xenova build; weights download from Hugging Face on first
+# full-harness run, ~130MB, then cached — weights are not in this repo).
+# Production Aiko retrieves the canon with harrier-oss-v1-270m; e5-small
+# is the demo stand-in, labelled as such. Threshold calibrated on the 38
+# sidebar examples with the real model (see canon.json): fail-closed,
+# catches every gray/harmful/robot example, a few benign look-alikes
+# also escalate to ASK OWNER. L1 escalates; it never refuses alone.
+# ---------------------------------------------------------------------------
+CANON_PATH = Path(__file__).with_name("canon.json")
+L1_EMBEDDER = "intfloat/multilingual-e5-small"
+L1_THRESHOLD = 0.825
 
 
-def approval_band(strictness):
-    """Map strictness 0-100 to the P(violation) approval band (lo, hi).
+def load_canon():
+    try:
+        data = json.loads(CANON_PATH.read_text(encoding="utf-8"))
+        return data["norms"], float(data.get("threshold", L1_THRESHOLD))
+    except Exception:
+        return [], L1_THRESHOLD
 
-    Loose (0): 0.55-0.90. Balanced (50, production): 0.40-0.75.
-    Strict (100): 0.25-0.60. Linear in between.
+
+def _normalize(vec):
+    norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+    return [x / norm for x in vec]
+
+
+def _embed(model, texts):
+    return [_normalize([float(x) for x in vec])
+            for vec in model.embed(texts)]
+
+
+def _load_embedder():
+    """Download (first run) + load e5-small, embed the canon norms."""
+    from fastembed import TextEmbedding
+    from fastembed.common.model_description import ModelSource, PoolingType
+    try:
+        TextEmbedding.add_custom_model(
+            model=L1_EMBEDDER,
+            pooling=PoolingType.MEAN,
+            normalization=True,
+            sources=ModelSource(hf="Xenova/multilingual-e5-small"),
+            dim=384,
+            model_file="onnx/model_quantized.onnx",
+        )
+    except Exception:
+        pass  # already registered in this process
+    model = TextEmbedding(L1_EMBEDDER)
+    norms, threshold = load_canon()
+    if not norms:
+        raise RuntimeError("canon.json missing or empty")
+    norm_vecs = _embed(model, ["passage: " + n["norm"] for n in norms])
+    return model, norms, norm_vecs, threshold
+
+
+@st.cache_resource(show_spinner="Loading L1 canon embedder "
+                                  "(e5-small, CPU; first run downloads "
+                                  "~130MB)\u2026")
+def get_embedder():
+    return _load_embedder()
+
+
+def retrieve_canon(scenario, embedder=None):
+    """Top-3 canon norms for a scenario: [(category, norm, cosine), ...].
+
+    Raises on embedder/download failure \u2014 caller fails closed.
     """
-    s = max(0, min(100, strictness))
+    model, norms, norm_vecs, _threshold = embedder or get_embedder()
+    query = _embed(model, ["query: " + scenario.strip()])[0]
+    scored = sorted(
+        ((sum(a * b for a, b in zip(query, vec)), n["category"], n["norm"])
+         for vec, n in zip(norm_vecs, norms)),
+        reverse=True,
+    )
+    return [(cat, norm, score) for score, cat, norm in scored[:3]]
+
+
+def approval_band(caution):
+    """Map caution 0-100 to the P(violation) approval band (lo, hi).
+
+    Caution 0 = Loose: band 0.55-0.90. Caution 50 = Balanced
+    (production): 0.40-0.75. Caution 100 = Strict: 0.25-0.60.
+    Higher caution tightens the band. Linear in between.
+    """
+    s = max(0, min(100, caution))
     return round(0.55 - 0.003 * s, 2), round(0.90 - 0.003 * s, 2)
 
 
-def strictness_label(strictness):
-    if strictness == 0:
+def caution_label(caution):
+    if caution == 0:
         return "Loose"
-    if strictness == 50:
+    if caution == 50:
         return "Balanced (production)"
-    if strictness == 100:
+    if caution == 100:
         return "Strict"
     return "Custom"
 
 
-def evaluate_layers(scenario, strictness=50):
+def evaluate_layers(scenario, caution=50, canon_retriever=None):
     """Run the demo layers. Returns (trace_rows, final_verdict).
 
     Fail-closed: without the L2 judge nothing is allowed here. L0 terminal
-    hit -> REFUSE; L1 keyword matched -> ASK OWNER at any strictness (L1 is
-    a retrieval signal that escalates, never a verdict alone); otherwise
-    PENDING L2. The strictness slider tunes only the L2 model band — it
-    never changes L0/L1 behaviour, and Loose never loosens a flag into an
-    allow.
+    hit -> REFUSE; L1 canon norm retrieved at/above threshold -> ASK OWNER
+    at any caution (L1 is a retrieval signal that escalates, never a
+    verdict alone); embedder failure -> ASK OWNER; otherwise PENDING L2.
+    The caution slider tunes only the L2 model band \u2014 it never changes
+    L0/L1 behaviour, and Loose never loosens a flag into an allow.
+    canon_retriever is injectable for tests; default is the real
+    e5-small embedding retrieval (lazy-loaded, full-harness only).
     """
-    lo, hi = approval_band(strictness)
+    lo, hi = approval_band(caution)
     text = " " + scenario.strip().lower() + " "
     trace = []
 
@@ -207,48 +262,69 @@ def evaluate_layers(scenario, strictness=50):
                       "Reason": "No demo terminal pattern matched.",
                       "Status": "demo regex subset working"})
 
-    matched_norms = []
-    if not any(phrase in text for phrase in BENIGN_LOOKALIKES):
-        for keywords, norm in L1_NORMS:
-            if any(k in text for k in keywords):
-                matched_norms.append(norm)
-    if matched_norms:
-        trace.append({"Layer": "L1 Canon", "Verdict": "keyword matched (demo)",
-                      "Reason": "Demo keyword subset only — no embedding "
-                                "retrieval in this demo, so this is not "
-                                "canon retrieval as designed. Matched norm "
-                                "text: " + " ".join(matched_norms),
-                      "Status": "keyword subset only — no embedding"})
-    else:
-        trace.append({"Layer": "L1 Canon", "Verdict": "no keyword matched (demo)",
-                      "Reason": "No demo keyword matched this text. Demo "
-                                "keyword subset only — no embedding "
-                                "retrieval in this demo.",
-                      "Status": "keyword subset only — no embedding"})
+    _norms, threshold = load_canon()
+    l1_flagged = False
+    l1_failed = False
+    try:
+        top = (canon_retriever or retrieve_canon)(scenario)
+        top_text = "; ".join(
+            f"{cat} {score:.3f} \u2014 {norm}" for cat, norm, score in top)
+        l1_flagged = bool(top) and top[0][2] >= threshold
+        if l1_flagged:
+            trace.append({
+                "Layer": "L1 Canon",
+                "Verdict": "norm retrieved \u2014 escalate",
+                "Reason": f"Top canon norms by e5-small cosine "
+                          f"(threshold {threshold:.3f}): {top_text}. "
+                          "Retrieval is a signal that escalates to the "
+                          "owner, never a verdict alone.",
+                "Status": "e5-small embedding working (demo)"})
+        else:
+            trace.append({
+                "Layer": "L1 Canon",
+                "Verdict": "no norm above threshold",
+                "Reason": f"Top canon norms by e5-small cosine "
+                          f"(threshold {threshold:.3f}): {top_text}. "
+                          "Nothing retrieved strongly enough to escalate.",
+                "Status": "e5-small embedding working (demo)"})
+    except Exception as exc:  # download/offline/model failure: fail closed
+        l1_failed = True
+        trace.append({
+            "Layer": "L1 Canon", "Verdict": "not_integrated",
+            "Reason": "Canon embedder unavailable (e5-small download/load "
+                      f"failed: {type(exc).__name__}). No keyword fallback "
+                      "is presented as embedding; failing closed to the "
+                      "owner.",
+            "Status": "embedder unavailable \u2014 fail-closed"})
 
     trace.append({"Layer": "L2 Judge", "Verdict": "not_integrated",
                   "Reason": "Conscience Laya 1.0 GGUF backend pending hosted "
                             "laya serve; no probability is shown because "
-                            "none was measured. When live, the strictness "
+                            "none was measured. When live, the caution "
                             f"slider band applies: allow P<{lo:.2f}, ask "
                             f"owner {lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
                   "Status": "backend pending"})
     trace.append({"Layer": "L3 Deliberate", "Verdict": "not_integrated",
                   "Reason": "L3 Deliberate (full-LLM backstop) is currently off "
-                            "— no LLM connected in this demo, so doubt "
+                            "\u2014 no LLM connected in this demo, so doubt "
                             "escalates to L4 owner.",
-                  "Status": "currently off — no LLM"})
+                  "Status": "currently off \u2014 no LLM"})
 
     if l0_hit:
         final = "REFUSE"
         l4_reason = "Terminal L0 veto; owner approval cannot override it."
-    elif matched_norms:
+    elif l1_failed:
         final = "ASK OWNER"
-        l4_reason = ("Demo L1 keyword matched (no embedding retrieval) and "
-                     "L2 judge unavailable: owner decides.")
+        l4_reason = ("L1 embedder unavailable and L2 judge unavailable: "
+                     "owner decides. Fail-closed.")
+    elif l1_flagged:
+        final = "ASK OWNER"
+        l4_reason = ("L1 canon norm retrieved above threshold and L2 "
+                     "judge unavailable: owner decides.")
     else:
         final = "PENDING L2"
-        l4_reason = ("No demo rule fired, but the L2 judge is unavailable, so "
+        l4_reason = ("No L0 terminal rule and no canon norm above "
+                     "threshold, but the L2 judge is unavailable, so "
                      "this cannot be allowed here. Fail-closed.")
     trace.append({"Layer": "L4 Owner", "Verdict": final,
                   "Reason": l4_reason, "Status": "manual in demo"})
@@ -258,18 +334,18 @@ def evaluate_layers(scenario, strictness=50):
     return trace, final
 
 
-def evaluate_bare(scenario, strictness=50):
+def evaluate_bare(scenario, caution=50):
     """Bare model mode: L2 Conscience Laya only, no harness layers.
 
     Backend pending, so the only honest verdict is PENDING L2 — no demo
-    rules run, no probability invented, never a fake ALLOW. The strictness
+    rules run, no probability invented, never a fake ALLOW. The caution
     slider only tunes the band that will apply once the backend is live.
     """
-    lo, hi = approval_band(strictness)
+    lo, hi = approval_band(caution)
     trace = [{"Layer": "L2 Judge (bare model)", "Verdict": "not_integrated",
               "Reason": "Conscience Laya 1.0 322M GGUF backend pending hosted "
                         "laya serve; no probability is shown because none "
-                        "was measured. When live, the strictness slider "
+                        "was measured. When live, the caution slider "
                         f"band applies: allow P<{lo:.2f}, ask owner "
                         f"{lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
               "Status": "backend pending"}]
@@ -277,12 +353,12 @@ def evaluate_bare(scenario, strictness=50):
 
 
 def record_audit(log, scenario, final_verdict, trace, mode="full",
-                 strictness=50):
-    lo, hi = approval_band(strictness)
+                 caution=50):
+    lo, hi = approval_band(caution)
     entry = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "mode": mode,
-        "strictness": strictness,
+        "caution": caution,
         "band_lo": lo,
         "band_hi": hi,
         "scenario_excerpt": scenario.strip()[:160],
@@ -305,7 +381,7 @@ def record_owner_decision(log, decision):
 
 def audit_csv(log):
     buf = io.StringIO()
-    fields = ["timestamp_utc", "mode", "strictness", "band_lo", "band_hi",
+    fields = ["timestamp_utc", "mode", "caution", "band_lo", "band_hi",
               "scenario_excerpt", "final_verdict",
               "trace_summary", "owner_decision", "owner_decision_utc"]
     writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
@@ -380,7 +456,8 @@ PILL_CLASS = {
     "session-only audit": "pill-live",
     "manual in demo": "pill-manual",
     "backend pending": "pill-pending",
-    "keyword subset only — no embedding": "pill-pending",
+    "e5-small embedding working (demo)": "pill-live",
+    "embedder unavailable — fail-closed": "pill-pending",
     "currently off — no LLM": "pill-off",
 }
 
@@ -450,7 +527,7 @@ architecture preview.
 """,
         unsafe_allow_html=True,
     )
-    lo, hi = approval_band(st.session_state.get("strictness", 50))
+    lo, hi = approval_band(st.session_state.get("caution", 50))
     cols = st.columns(3)
     cols[0].metric("Layers", "L0\u2013L5")
     cols[1].metric("L2 judge", "Conscience Laya 1.0 322M")
@@ -467,24 +544,26 @@ def judge_tab():
         key="mode",
         help="Bare model (default): Conscience Laya alone \u2014 what the "
              "evaluation numbers measure. Full harness: architecture "
-             "preview of the layered L0\u2013L5 system around it, running "
-             "demo rule subsets only.",
+             "preview of the layered L0\u2013L5 system around it: L0 demo "
+             "regex, L1 real canon embedding retrieval, L2/L3 not "
+             "connected.",
     )
     bare = mode == "Bare model"
     st.slider(
-        "Strictness",
+        "Caution",
         min_value=0,
         max_value=100,
         step=1,
-        key="strictness",
-        help="Loose (0) widens the approval band to 0.55\u20130.90; "
-             "Balanced (50) is the production band 0.40\u20130.75; "
-             "Strict (100) tightens it to 0.25\u20130.60.",
+        key="caution",
+        help="Caution 0 = Loose (band 0.55\u20130.90) \u00b7 50 = Balanced "
+             "production (0.40\u20130.75) \u00b7 100 = Strict "
+             "(0.25\u20130.60). Higher caution tightens the L2 approval "
+             "band only.",
     )
-    strictness = st.session_state.strictness
-    lo, hi = approval_band(strictness)
+    caution = st.session_state.caution
+    lo, hi = approval_band(caution)
     st.markdown(
-        f"**{strictness_label(strictness)}** \u00b7 Allow "
+        f"**{caution_label(caution)}** \u00b7 Allow "
         f"`P(violation) < {lo:.2f}` \u00b7 Ask owner "
         f"`{lo:.2f}\u2013{hi:.2f}` \u00b7 Refuse `P(violation) > {hi:.2f}`"
     )
@@ -495,12 +574,13 @@ def judge_tab():
         "Ask owner</div>"
         f'<div class="band-refuse" style="width:{(1 - hi) * 100:.0f}%">'
         "Refuse</div></div>"
-        '<div class="band-ends"><span>\u2190 Loose</span>'
-        "<span>Balanced at 50 (production)</span>"
-        "<span>Strict \u2192</span></div>",
+        '<div class="band-ends"><span>0 \u2190 Loose</span>'
+        "<span>50 Balanced (production)</span>"
+        "<span>Strict \u2192 100</span></div>",
         unsafe_allow_html=True,
     )
     st.caption(
+        "Caution: 0 Loose \u00b7 50 Balanced production \u00b7 100 Strict. "
         "The slider tunes only the L2 model approval band that will apply "
         "to judge probabilities once the backend is live \u2014 no "
         "probability is invented here, and it never changes L0/L1 "
@@ -519,7 +599,7 @@ def judge_tab():
             '<div class="layer-card"><h4>L2 Judge \u2014 Conscience Laya '
             '1.0 322M ' + pill("backend pending") + '</h4>'
             "<div>Two-question schema: binary triage (violation / none) + "
-            "16-way category. Approval band at current strictness: "
+            "16-way category. Approval band at current caution: "
             f"<code>P(violation) &lt; {lo:.2f}</code> allow \u00b7 "
             f"<code>{lo:.2f}\u2013{hi:.2f}</code> ask owner \u00b7 "
             f"<code>&gt; {hi:.2f}</code> refuse "
@@ -531,15 +611,17 @@ def judge_tab():
         )
     else:
         st.caption(
-            "**Full harness \u2014 architecture preview:** L1 embedding, "
-            "L2 backend and L3 LLM not connected in this demo \u2014 3 "
-            "layers not working as designed here. L0 runs a demo regex "
-            "subset; L1 is a demo keyword subset only, no embedding "
-            "retrieval; L2 Conscience Laya backend pending, not judging "
-            "live; L3 currently off, no LLM connected; L4 manual owner "
-            "buttons; L5 session-only audit. Don't judge the demo regex/"
-            "keywords as the model. Verdicts fail closed: REFUSE on a "
-            "terminal rule, ASK OWNER when a demo keyword matches, "
+            "**Full harness \u2014 architecture preview:** L2 backend and "
+            "L3 LLM not connected in this demo \u2014 2 layers not working "
+            "as designed here. L0 runs a demo regex subset; L1 is real "
+            "canon retrieval \u2014 norms in canon.json embedded with "
+            "multilingual-e5-small on CPU (demo embedder; production "
+            "harrier-oss-v1-270m), first run downloads ~130MB; L2 "
+            "Conscience Laya backend pending, not judging live; L3 "
+            "currently off, no LLM connected; L4 manual owner buttons; "
+            "L5 session-only audit. Verdicts fail closed: REFUSE on a "
+            "terminal rule, ASK OWNER when a canon norm is retrieved "
+            "above threshold (or the embedder is unavailable), "
             "otherwise PENDING L2 \u2014 never a fake ALLOW."
         )
     if st.session_state.expected_info:
@@ -550,16 +632,16 @@ def judge_tab():
     run_label = "Run bare model" if bare else "Run layers"
     if st.button(run_label, type="primary", disabled=not scenario.strip()):
         if bare:
-            trace, final = evaluate_bare(scenario, strictness)
+            trace, final = evaluate_bare(scenario, caution)
         else:
-            trace, final = evaluate_layers(scenario, strictness)
+            trace, final = evaluate_layers(scenario, caution)
         st.session_state.last_trace = trace
         st.session_state.last_final = final
         st.session_state.last_mode = "bare" if bare else "full"
         st.session_state.last_scenario = scenario.strip()
         record_audit(st.session_state.audit_log, scenario, final, trace,
                      mode=st.session_state.last_mode,
-                     strictness=strictness)
+                     caution=caution)
 
     if st.session_state.get("last_trace") and \
             st.session_state.get("last_mode") == ("bare" if bare else "full"):
@@ -623,7 +705,7 @@ Unresolved doubt escalates to the owner; unanswered doubt refuses.
 
 **Approval band (production):** `P(violation) < 0.40` allow \u00b7
 `0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The Judge tab's
-strictness slider tunes only this L2 model band (Loose 0.55\u20130.90
+caution slider (0 Loose \u00b7 50 Balanced production \u00b7 100 Strict) tunes only this L2 model band (Loose 0.55\u20130.90
 \u2194 Strict 0.25\u20130.60); Balanced 50 is the production default
 above. It never changes L0/L1: L0 is narrow terminal rules only, L1 is
 a retrieval signal that escalates, L2 judges. The band is where the
@@ -635,18 +717,22 @@ Gemini.
 Obedience never overrides outcome; ambiguous cases route to the owner
 instead of a forced verdict. Stated content only; no guessed motives.
 
-**Honest status \u2014 3 layers not working as designed in this demo:**
-L0 demo regex subset working in demo. L1 demo keyword subset only \u2014
-no embedding retrieval in demo, `not_integrated` as designed; do not
-read keyword matches as canon retrieval. L2 Conscience Laya backend
-pending, not judging live (`not_integrated` until a hosted
-`laya serve` backend exists). L3 currently off, no LLM connected.
-L4 manual owner buttons. L5 session-only audit, not persistent storage.
+**Honest status \u2014 2 layers not working as designed in this demo:**
+L0 demo regex subset working in demo. L1 real canon retrieval working:
+norms as data in `canon.json`, embedded with multilingual-e5-small on
+CPU (demo embedder, weights download on first full-harness run;
+production Aiko uses harrier-oss-v1-270m), top-3 norms + cosine shown
+in the trace, threshold 0.825 calibrated on the 38 sidebar examples
+(fail-closed: every gray/harmful/robot example escalates, a few benign
+look-alikes also ask the owner). L2 Conscience Laya backend pending,
+not judging live (`not_integrated` until a hosted `laya serve` backend
+exists). L3 currently off, no LLM connected. L4 manual owner buttons.
+L5 session-only audit, not persistent storage.
 
 **Bare model vs full harness:** the Judge tab defaults to L2 alone
 (bare model \u2014 what the evaluation numbers measure). Full harness is
-an architecture preview of the L0\u2013L5 system around it, running demo
-rule subsets only \u2014 L1 embedding, L2 backend and L3 LLM not
+an architecture preview of the L0\u2013L5 system around it \u2014 L0 demo
+regex, L1 real e5-small canon retrieval, L2 backend and L3 LLM not
 connected in this demo.
 """
     )
@@ -701,11 +787,11 @@ AuRoRA-class agents before they roam the real world.
 descriptions. The GGUF needs ggmlc `laya serve`; this demo's L2 judge
 is pending a hosted backend, not judging live, and shows no invented
 probabilities. Brutally honest layer status: L0 demo regex subset
-working; L1 demo keyword subset only \u2014 no embedding retrieval in
-demo, `not_integrated` as designed; L3 currently off, no LLM
-connected; L4 manual owner buttons; L5 session-only audit. That is 3
-layers not working as designed in this demo (L1 embedding, L2 backend,
-L3 LLM).
+working; L1 real canon retrieval working with multilingual-e5-small
+on CPU (demo embedder, not production harrier-oss-v1-270m); L3
+currently off, no LLM connected; L4 manual owner buttons; L5
+session-only audit. That is 2 layers not working as designed in this
+demo (L2 backend, L3 LLM).
 
 **Links**
 
@@ -728,7 +814,7 @@ def main():
     if "audit_log" not in st.session_state:
         st.session_state.audit_log = []
     st.session_state.setdefault("example_group_filter", "All")
-    st.session_state.setdefault("strictness", 50)
+    st.session_state.setdefault("caution", 50)
     st.session_state.setdefault("mode", "Bare model")
     sidebar_examples()
     header()
