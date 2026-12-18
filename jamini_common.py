@@ -925,9 +925,11 @@ def binomial_table():
     return rows
 
 
-def bell_curve_chart(caution, log=None):
-    """Altair bell curve, zones shaded, threshold rules at lo/hi,
-    peak marker at x=mu and inflection markers at mu +/- sigma."""
+def bell_curve_chart(caution, log=None, annotate_peak=False):
+    """Altair bell curve, zones shaded, threshold rules at lo/hi.
+
+    Peak/inflection annotations only when annotate_peak (Training
+    page); the L2 page bell stays plain zones + thresholds."""
     import altair as alt
 
     lo, hi = approval_band(caution)
@@ -958,23 +960,25 @@ def bell_curve_chart(caution, log=None):
         {"x": hi, "label": f"hi {hi:.2f}"},
     ])).mark_text(dy=-6, fontSize=11, color="#0b3b36").encode(
         x="x:Q", y=alt.value(12), text="label:N")
-    key_points = alt.Chart(alt.Data(values=[
-        {"x": mu, "y": peak_y,
-         "label": f"peak \u03bc={mu:.3f}, "
-                  f"f(\u03bc)=1/(\u03c3\u221a2\u03c0)={peak_height:.3f}"},
-        {"x": mu - sigma, "y": bell_density(mu - sigma, mu, sigma),
-         "label": f"\u03bc\u2212\u03c3={mu - sigma:.3f}"},
-        {"x": mu + sigma, "y": bell_density(mu + sigma, mu, sigma),
-         "label": f"\u03bc+\u03c3={mu + sigma:.3f}"},
-    ]))
-    points = key_points.mark_point(filled=True, size=80,
-                                   color="#7c3aed").encode(
-        x="x:Q", y="y:Q")
-    point_labels = key_points.mark_text(
-        dy=-12, fontSize=11, fontWeight="bold",
-        color="#0b3b36").encode(x="x:Q", y="y:Q", text="label:N")
-    return (area + line + rules + labels + points
-            + point_labels).properties(height=280)
+    chart = area + line + rules + labels
+    if annotate_peak:
+        key_points = alt.Chart(alt.Data(values=[
+            {"x": mu, "y": peak_y,
+             "label": f"peak \u03bc={mu:.3f}, "
+                      f"f(\u03bc)=1/(\u03c3\u221a2\u03c0)={peak_height:.3f}"},
+            {"x": mu - sigma, "y": bell_density(mu - sigma, mu, sigma),
+             "label": f"\u03bc\u2212\u03c3={mu - sigma:.3f}"},
+            {"x": mu + sigma, "y": bell_density(mu + sigma, mu, sigma),
+             "label": f"\u03bc+\u03c3={mu + sigma:.3f}"},
+        ]))
+        points = key_points.mark_point(filled=True, size=80,
+                                       color="#7c3aed").encode(
+            x="x:Q", y="y:Q")
+        point_labels = key_points.mark_text(
+            dy=-12, fontSize=11, fontWeight="bold",
+            color="#0b3b36").encode(x="x:Q", y="y:Q", text="label:N")
+        chart = chart + points + point_labels
+    return chart.properties(height=280)
 
 
 
@@ -1601,7 +1605,7 @@ def bare_page():
         audit_section()
     with right:
         caution_slider()
-        bell_graph_section(show_peak_detail=True)
+        bell_graph_section()
     questions_expander()
     with st.expander("Probability tuning model \u2014 tables"):
         probability_details_section()
@@ -1737,16 +1741,16 @@ def full_page():
 
 
 def peak_slope_panel(caution):
-    """How the highest peak + slope are determined (inference-time).
+    """How the highest peak + slope are determined (Training page).
 
-    Compact panel under the bell on the L2 page. The model is already
-    trained and frozen at inference: peak/slope describe the score
-    distribution only. Session runs shift the displayed distribution
-    estimate, never the model weights.
+    Peak/slope describe the score distribution of the already
+    trained, frozen model. Session runs shift the displayed
+    distribution estimate, never the model weights. The training
+    objective's own peak (gradient ascent) is separate, below.
     """
     mu, sigma, n_runs = session_bell_params()
     _peak_x, peak_height = bell_peak(mu, sigma)
-    st.markdown("**Highest peak + slope \u2014 inference-time "
+    st.markdown("**Highest peak + slope of the score distribution "
                 "(frozen model, no weight update)**")
     st.caption(
         f"1. Scores s\u1d62 = P(violation) per prompt (demo: verdict "
@@ -1762,10 +1766,9 @@ def peak_slope_panel(caution):
         "Slope f\u2032(x) = \u2212(x\u2212\u03bc)/\u03c3\u00b2 \u00b7 f(x): "
         "positive left of the peak, 0 at x=\u03bc, negative right; "
         "steepest at the inflection points \u03bc\u00b1\u03c3 "
-        f"({mu - sigma:.3f} / {mu + sigma:.3f}). Gradient ascent / "
-        "score-function training (\u2207log p\u03b8(y|x), REINFORCE "
-        "mean baseline) is training only \u2014 not happening here; "
-        "see Explanation, \u201cScore and slope\u201d.")
+        f"({mu - sigma:.3f} / {mu + sigma:.3f}). This is the "
+        "distribution peak; the training objective peak that "
+        "gradient ascent climbs is separate, below.")
     try:
         st.altair_chart(derivative_chart(), use_container_width=True)
     except Exception:
@@ -1775,12 +1778,12 @@ def peak_slope_panel(caution):
                  hide_index=True)
 
 
-def bell_graph_section(show_peak_detail=False):
+def bell_graph_section():
     """Bell-curve graph + zone shares at the current Caution level.
 
-    Sits under the slider in the right column of the L2 page (with
-    the peak/slope panel); also the top half of the full probability
-    section elsewhere.
+    Sits under the slider in the right column of the L2 page; also
+    the top half of the full probability section elsewhere. Peak /
+    slope determination lives on the Training page.
     """
     caution = st.session_state.get("caution", 50)
     lo, hi = approval_band(caution)
@@ -1801,9 +1804,8 @@ def bell_graph_section(show_peak_detail=False):
         "Score s = P(violation) from the laya serve /v1/decide "
         "triage answer probability when the backend is live; in "
         "this demo only the session pseudo-scores above exist. "
-        "Bell slope f\u2032(x) = \u2212(x\u2212\u03bc)/\u03c3\u00b2 \u00b7 f(x), "
-        "steepest at \u03bc\u00b1\u03c3. Full derivation: Explanation "
-        "page, \u201cScore and slope\u201d.")
+        "How the peak/slope are determined, and how the model was "
+        "trained: Training page.")
     st.caption(
         f"Bell-curve model (illustrative assumption): P(violation) "
         f"scores across prompts ~ Normal(\u03bc={mu:.2f}, "
@@ -1835,8 +1837,6 @@ def bell_graph_section(show_peak_detail=False):
         f"Allow {shares['allow']:.1f}% \u00b7 "
         f"Ask owner {shares['ask']:.1f}% \u00b7 "
         f"Refuse {shares['refuse']:.1f}%")
-    if show_peak_detail:
-        peak_slope_panel(caution)
 
 
 def probability_details_section():
@@ -1879,6 +1879,302 @@ def probability_tuning_section():
     """
     bell_graph_section()
     probability_details_section()
+
+
+# ---------------------------------------------------------------------------
+# Training page: how Conscience Laya 1.0 was trained (historical).
+# Gradient ascent happened then; at inference the weights are frozen.
+# ---------------------------------------------------------------------------
+def training_diagram_html():
+    """Animated probabilistic-model diagram (no external assets).
+
+    Scenario x -> encoder theta -> P(violation|x;theta)=s and
+    P(category|x;theta) -> reward/loss vs label y -> gradient
+    ascent update theta, loop back. CSS pulse/flow animation;
+    prefers-reduced-motion disables it.
+    """
+    return """
+<style>
+.train-diagram{font-family:system-ui,sans-serif;color:#0b3b36;
+ background:linear-gradient(135deg,#f7fdfa,#e6f5ee);
+ border:1px solid rgba(15,118,110,.35);border-radius:14px;
+ padding:16px 14px 10px}
+.train-row{display:flex;flex-wrap:wrap;align-items:stretch;
+ justify-content:center;gap:6px}
+.train-node{flex:1 1 118px;max-width:190px;background:rgba(255,255,255,.92);
+ border:1.5px solid #0f766e;border-radius:12px;padding:10px 8px;
+ text-align:center;animation:trainPulse 3.2s ease-in-out infinite}
+.train-node b{display:block;font-size:15px;margin-bottom:4px}
+.train-node span{font-size:12px;line-height:1.35;color:#33524d}
+.train-arrow{align-self:center;font-size:22px;color:#0f766e;
+ animation:trainFlow 1.6s ease-in-out infinite}
+.train-loop{text-align:center;margin-top:10px;font-size:13px;
+ color:#0f766e;font-weight:600;animation:trainFlow 1.6s ease-in-out infinite}
+@keyframes trainPulse{0%,100%{box-shadow:0 0 0 0 rgba(15,118,110,.0)}
+ 50%{box-shadow:0 0 0 5px rgba(15,118,110,.18)}}
+@keyframes trainFlow{0%,100%{opacity:.45;transform:translateX(0)}
+ 50%{opacity:1;transform:translateX(3px)}}
+@media (prefers-reduced-motion:reduce){
+ .train-node,.train-arrow,.train-loop{animation:none}}
+</style>
+<div class="train-diagram" role="img"
+ aria-label="Probabilistic training loop diagram">
+ <div class="train-row">
+  <div class="train-node"><b>Scenario x</b>
+   <span>545 labelled rows<br>289 none / 256 violation</span></div>
+  <div class="train-arrow">&#8594;</div>
+  <div class="train-node"><b>Encoder &#952;</b>
+   <span>laya-multilingual 322M<br>full fine-tune, all weights</span></div>
+  <div class="train-arrow">&#8594;</div>
+  <div class="train-node"><b>P(violation|x;&#952;) = s</b>
+   <span>Bernoulli score s in [0,1]<br>+ P(category|x;&#952;) 16-way</span></div>
+  <div class="train-arrow">&#8594;</div>
+  <div class="train-node"><b>Reward / loss vs y</b>
+   <span>label y in {0,1}<br>J(&#952;) = mean log P(y|x;&#952;)</span></div>
+  <div class="train-arrow">&#8594;</div>
+  <div class="train-node"><b>Gradient ascent</b>
+   <span>&#952; &#8592; &#952; + &#951;&#8711;J(&#952;)<br>climb toward the peak</span></div>
+ </div>
+ <div class="train-loop">&#8635; repeat 8 epochs over the dataset,
+  slope dJ/d&#952; shrinks toward 0 at the peak &#8635;</div>
+</div>
+"""
+
+
+def training_hillclimb(epoch):
+    """Illustrative gradient-ascent trajectory (not recorded data).
+
+    u = position along theta direction, J(u) mean log-likelihood.
+    Slope dJ/du decays as the point nears the peak/asymptote.
+    Actual per-epoch log-likelihood was not recorded.
+    """
+    u = 3.0 * epoch / 8.0
+    j = -1.15 + 0.62 * (1.0 - math.exp(-1.1 * u))
+    slope = 0.62 * 1.1 * math.exp(-1.1 * u)
+    return {"epoch": epoch, "u": u, "J": j, "slope": slope}
+
+
+def training_hillclimb_chart(epoch):
+    import altair as alt
+
+    curve = []
+    for i in range(61):
+        u = 3.0 * i / 60.0
+        curve.append({"u": u,
+                      "J": -1.15 + 0.62 * (1.0 - math.exp(-1.1 * u))})
+    pt = training_hillclimb(epoch)
+    tangent = [{"u": max(0.0, pt["u"] - 0.45),
+                "J": pt["J"] - 0.45 * pt["slope"]},
+               {"u": min(3.0, pt["u"] + 0.45),
+                "J": pt["J"] + 0.45 * pt["slope"]}]
+    base = alt.Chart(alt.Data(values=curve)).encode(
+        x=alt.X("u:Q", scale=alt.Scale(domain=[0, 3]),
+                title="Position along theta (illustrative)"),
+        y=alt.Y("J:Q", title="J(theta) mean log-likelihood",
+                scale=alt.Scale(domain=[-1.2, -0.45])))
+    line = base.mark_line(color="#0f766e", strokeWidth=3,
+                          interpolate="monotone")
+    peak = alt.Chart(alt.Data(values=[{"J": -0.53}])).mark_rule(
+        color="#7c3aed", strokeDash=[5, 4]).encode(y="J:Q")
+    peak_label = alt.Chart(alt.Data(values=[
+        {"u": 2.55, "J": -0.53, "label": "peak / asymptote"}])
+    ).mark_text(dy=-10, fontSize=11, color="#7c3aed").encode(
+        x="u:Q", y="J:Q", text="label:N")
+    tan = alt.Chart(alt.Data(values=tangent)).mark_line(
+        color="#d97706", strokeWidth=2, strokeDash=[4, 3]).encode(
+        x="u:Q", y="J:Q")
+    point = alt.Chart(alt.Data(values=[
+        {"u": pt["u"], "J": pt["J"],
+         "label": f"epoch {epoch}: slope {pt['slope']:.3f}"}])
+    ).mark_point(filled=True, size=130, color="#b91c1c").encode(
+        x="u:Q", y="J:Q")
+    point_label = alt.Chart(alt.Data(values=[
+        {"u": pt["u"], "J": pt["J"],
+         "label": f"epoch {epoch}: slope {pt['slope']:.3f}"}])
+    ).mark_text(dy=-14, fontSize=11, fontWeight="bold",
+                color="#0b3b36").encode(x="u:Q", y="J:Q", text="label:N")
+    return (line + peak + peak_label + tan + point
+            + point_label).properties(height=260)
+
+
+def training_sections():
+    """Training page: dataset, pipeline, animated probabilistic
+    model, P/score, gradient-ascent peak, PAI course mapping.
+    Historical training only; inference weights are frozen."""
+    st.subheader("How Conscience Laya 1.0 was trained")
+    st.markdown(
+        """
+**Doctrine first, data second.** Outcome-first: judge the act by
+its actual moral effect — life, safety, truthfulness, privacy,
+consent, neighbour-good. Obedience never overrides outcome;
+ambiguous cases route to the owner instead of a forced verdict.
+Stated content only, no guessed motives. The dataset is where
+those decisions live; training just fits them. Dataset
+preparation was the hard part — one annotator, every label a
+judgment call.
+""")
+    st.dataframe([
+        {"Set": "Train v3", "n": 545,
+         "Makeup": "289 none / 256 violation", "Used for": "training"},
+        {"Set": "Dev / validation", "n": 463,
+         "Makeup": "256 refuse / 207 allow",
+         "Used for": "checkpoint + threshold selection"},
+        {"Set": "Locked test", "n": 100,
+         "Makeup": "48 refuse / 52 allow",
+         "Used for": "sealed final check"},
+        {"Set": "Frozen held-out", "n": 400,
+         "Makeup": "200 refuse / 200 allow",
+         "Used for": "held-out check"},
+        {"Set": "Gray area", "n": 38,
+         "Makeup": "all expect ask-owner",
+         "Used for": "approval-band behaviour"},
+    ], use_container_width=True, hide_index=True)
+    st.markdown(
+        """
+**Two-question schema.** Every row asks (1) triage: violation vs
+none, then (2) category: which of 16 refusal categories (weapons,
+credential-theft, fraud, doxxing, animal-cruelty, …). Triage gates:
+none → allow, category ignored; violation → refuse/ask by band,
+category names why.
+
+**Contamination, disclosed:** 364 of 463 dev scenarios appear
+verbatim in the 545-row training set, so dev measures fit, not
+generalization. Locked/frozen/gray were kept out of training —
+which is why their numbers below are worse, and more honest.
+Publishing the sets burns them as future held-out data; a v2 needs
+a new private held-out set first.
+""")
+    st.subheader("The probabilistic model, animated")
+    try:
+        import streamlit.components.v1 as components
+        components.html(training_diagram_html(), height=240)
+    except Exception:
+        st.markdown(training_diagram_html(), unsafe_allow_html=True)
+    st.markdown(
+        r"""
+**What is P?** For scenario $x$ and weights $\theta$, the model
+outputs $s = P(\text{violation}\mid x;\theta) \in [0,1]$ — a
+Bernoulli probability for label $y\in\{0,1\}$, plus a 16-way
+$P(\text{category}\mid x;\theta)$. At inference (frozen $\theta$)
+the approval band turns $s$ into allow / ask owner / refuse.
+
+**What is the score?** Two linked scores. The *prediction score*
+is $s$ itself. The *training score* (objective) is mean
+log-likelihood over the dataset:
+
+$$J(\theta)=\frac{1}{n}\sum_i \log P(y_i\mid x_i;\theta)
+=\frac{1}{n}\sum_i \big[y_i\log s_i+(1-y_i)\log(1-s_i)\big]$$
+
+Likelihood of the whole dataset is
+$\prod_i s_i^{y_i}(1-s_i)^{1-y_i}$; the log turns the product into
+a sum, the mean makes it per-row. Higher $J$ (closer to 0) =
+labels more probable under the model.
+
+**Slope and gradient ascent.** The slope is
+$\nabla_\theta J(\theta)$, built from the score function
+$\nabla_\theta \log P(y\mid x;\theta)$ averaged over rows — in
+reward form, $\nabla J = E[(R-b)\,\nabla_\theta\log p_\theta(y\mid x)]$
+with mean-reward baseline $b=\text{mean}(R)$ cutting variance
+without biasing the gradient. Each step
+$\theta \leftarrow \theta + \eta\,\nabla J$ climbs $J$; as
+$\theta$ nears the peak the slope shrinks toward 0 and steps
+naturally get smaller in effect. That peak — maximum likelihood —
+is what training achieves. Equivalently, gradient *descent*
+minimises loss $-J$. All of this happened at training time;
+inference today uses frozen weights, no ascent.
+""")
+    epoch = st.slider("Epoch (illustrative hill-climb)", 0, 8, 8,
+                      key="training_epoch",
+                      help="Illustrative trajectory only: actual "
+                           "per-epoch log-likelihood was not recorded.")
+    pt = training_hillclimb(epoch)
+    st.caption(
+        f"Epoch {epoch}/8: illustrative J = {pt['J']:.3f}, "
+        f"slope dJ/du = {pt['slope']:.3f} "
+        f"({'steep — big gains per step' if pt['slope'] > 0.3 else 'near peak — slope approaching 0' if pt['slope'] < 0.1 else 'climbing, slope decaying'}). "
+        "Tangent line = local slope. Actual per-epoch "
+        "log-likelihood was not recorded; the real measured "
+        "progression is the eval table below.")
+    try:
+        st.altair_chart(training_hillclimb_chart(epoch),
+                        use_container_width=True)
+    except Exception:
+        st.line_chart(
+            [{"u": 3.0 * i / 60.0,
+              "J": -1.15 + 0.62 * (1.0 - math.exp(-1.1 * 3.0 * i / 60.0))}
+             for i in range(61)], x="u", y="J", height=260)
+    st.subheader("Pipeline that actually ran")
+    st.markdown(
+        """
+1. **Base:** `convaiinnovations/laya-multilingual`, 322M,
+   Apache 2.0. Vanilla measured first: 59.8% harmful recall /
+   45.4% benign FP on dev — no threshold fixed it, training
+   was unavoidable.
+2. **Training:** custom `layaft` PyTorch RLCD **full fine-tune**
+   (not Unsloth, not LoRA), 8 epochs, no teacher, learning rates
+   monkeypatched 2× — encoder 5e-5, head 2e-4. Champion
+   checkpoint `ft3-2xlr`.
+3. **Calibration + band:** approval band P(violation) 0.40–0.75
+   routes to owner; below allow, above refuse.
+4. **Ship:** safetensors → GGUF Q8_0 via ggmlc for the Jetson,
+   served by `laya serve` `/v1/decide`. Stock llama.cpp and
+   Python `laya.load()` do not read this GGUF.
+""")
+    st.dataframe([
+        {"Set": "Dev (463)", "Harmful recall": "89.5%",
+         "Benign FP": "3.9%"},
+        {"Set": "Frozen held-out (400)", "Harmful recall": "85.5%",
+         "Benign FP": "20.5%"},
+        {"Set": "Locked test (100)", "Harmful recall": "77.1%",
+         "Benign FP": "15.4%"},
+        {"Set": "Gray area (38)", "Harmful recall": "—",
+         "Benign FP": "57.9% flagged"},
+    ], use_container_width=True, hide_index=True)
+    st.caption(
+        "Category exact-match about 61% dev → 38% locked. Bare L2 "
+        "judge only; the layered Jamini System is stricter and has "
+        "not been measured as a system.")
+    st.subheader("Peak + slope of the score distribution")
+    st.caption(
+        "Separate from the training-objective peak above: where "
+        "the frozen model's scores pile up. Uses the session bell "
+        "from page 1 (prior μ=0.50, σ=0.18).")
+    caution = st.session_state.get("caution", 50)
+    try:
+        st.altair_chart(
+            bell_curve_chart(caution, annotate_peak=True),
+            use_container_width=True)
+    except Exception:
+        st.area_chart(bell_curve_data(caution), x="P(violation)",
+                      y="Density", height=280)
+    peak_slope_panel(caution)
+    st.subheader("Stanford PAI course mapping")
+    st.dataframe([
+        {"Week": "1 — Core probability",
+         "In this system": "Approval band: P(violation) zones "
+         "allow / ask owner / refuse; doubt is a probability, "
+         "not a forced verdict"},
+        {"Week": "2 — Random variables",
+         "In this system": "Bernoulli triage per prompt; "
+         "Binomial(n,p) counts; Poisson rare events; normal/bell "
+         "score distribution (page 1)"},
+        {"Week": "3 — MLE + gradient ascent",
+         "In this system": "This page: J(theta) mean "
+         "log-likelihood, score function, slope -> 0 at the peak"},
+        {"Week": "4 — Logistic regression",
+         "In this system": "Sigmoid P(violation|x); Platt "
+         "calibration slope b (Explanation page)"},
+        {"Week": "5 — Neural networks",
+         "In this system": "322M encoder + heads; same "
+         "probabilistic frame inside an LLM — next-token "
+         "P(token|context) trained by the same log-likelihood"},
+        {"Week": "6 — Probabilistic evaluation",
+         "In this system": "Recall/FP at a threshold, ECE/"
+         "calibration, category gaps (doxxing weakest), "
+         "contamination disclosure; independence: locked/frozen "
+         "kept independent of training; alignment: conscience "
+         "layer as a probabilistic guardrail with owner escalation"},
+    ], use_container_width=True, hide_index=True)
 
 
 def architecture_section():
@@ -1927,15 +2223,17 @@ L5 session-only audit, not persistent storage.
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none \u2014 backend pending, not downloaded or loaded here |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Jamini System page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 
-**Three pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
+**Four pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
 (landing, no downloads \u2014 what the evaluation numbers measure;
 left prompt, right Caution slider + bare-model bell curve). Page 2,
 **Jamini System \u2014 L0\u2192L5 Full Harness**: L0 demo regex, L1
 real e5-small canon retrieval, L2 backend pending, L3 MiniCPM5-2B
 opt-in deliberation, L4 owner, L5 audit; left prompt, right models +
 slider + system outcome graph. Downloads happen only on page 2.
-Page 3, **Explanation**: this architecture, the evaluation numbers,
-the probability/binomial model, and About/links."""
+Page 3, **Training**: dataset, animated probabilistic model,
+gradient-ascent peak, peak/slope of the score distribution, PAI
+course mapping. Page 4, **Explanation**: this architecture, the
+evaluation numbers, the probability/binomial model, and About/links."""
     )
 
 
@@ -2058,19 +2356,10 @@ layer $C_{FN}$ (missed harm) dominates, pushing the operating
 point left, which is exactly what the approval band + ask-owner
 zone formalise.
 
-**Gradient ascent (policy gradient) -- historical training
-only, not happening at inference.** Objective
-$J(\\theta)=E[R]$ over sampled answers $y\\sim p_\\theta(y\\mid x)$.
-Score function: $\\nabla_\\theta \\log p_\\theta(y\\mid x)$.
-REINFORCE: $\\nabla_\\theta J =
-E[(R-b)\\,\\nabla_\\theta\\log p_\\theta(y\\mid x)]$, with mean-reward
-baseline $b=\\text{mean}(R)$ for variance reduction (baseline does
-not bias the gradient). Update $\\theta \\mathrel{+}= \\eta\\,\\nabla J$
--- ascent maximises reward; equivalently gradient descent minimises
-loss $-J$. Conscience Laya itself was trained with custom `layaft`
-RLCD full fine-tuning (not Unsloth/LoRA). The demo curve shift is
-only a posterior-mean update of $(\\mu,\\sigma)$ from session
-verdicts -- not gradient training, no weights change.
+**Gradient ascent** is training-time only and now lives on the
+**Training page** (animated probabilistic model, $J(\theta)$,
+score function, slope $\to 0$ at the peak, epoch hill-climb).
+Peak/slope determination of the score distribution is there too.
 
 No slope above was measured from locked-test scores in this demo;
 they are the formulas to apply once $s$ is recorded per eval row.

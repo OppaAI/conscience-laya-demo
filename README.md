@@ -74,6 +74,18 @@ measure ·
 **Jamini System (L0-L5)** — heading “Jamini System — L0→L5 Full
 Harness”, downloads only here, layer trace, owner decision, audit
 log, batch-38 ·
+**Training** — how Conscience Laya 1.0 was trained: dataset
+(train 545, dev 463, locked 100, frozen 400, gray 38; contamination
+364/463 disclosed), animated probabilistic-model diagram
+(x → encoder θ → P(violation|x;θ)=s + P(category) → reward/loss vs
+y → gradient-ascent update, loop), what P and the score
+J(θ)=mean log P(y|x;θ) are, slope ∇J → 0 at the peak with an
+epoch 0–8 illustrative hill-climb slider (actual per-epoch
+log-likelihood not recorded), peak/slope of the score distribution
+(annotated bell, derivative chart/table), pipeline (laya-multilingual
+322M, custom layaft RLCD full FT, 8 epochs, LR 5e-5/2e-4, ft3-2xlr,
+GGUF Q8_0), and a Stanford PAI course mapping table (weeks 1–6).
+No downloads ·
 **Explanation** — architecture L0–L5, evaluation, probability/
 binomial model, about/name/links/limitations, merged into one page.
 Prompt, Judge and result sit at the top of both judge pages — no
@@ -103,15 +115,12 @@ models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
   Clear audit resets to the prior) truncated to [0, 1], zones
   shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
   threshold lines + zone area % (normal CDF) at the current Caution
-  level, table at 0/25/50/75/100. Page 1 also annotates the
-  highest peak (marker at x=μ, `f(μ)=1/(σ√2π)`) and inflection
-  points μ±σ, with a compact inference-time panel under the bell:
-  μ=mean(s) peak location, σ=sd(s) width/height, slope
-  `f′(x)=−(x−μ)/σ²·f(x)` mini-chart + table at lo/μ−σ/μ/μ+σ/hi
-  (0 at peak, steepest μ±σ), updating with Caution + session runs.
-  Frozen model, no weight update — session shift changes only the
-  displayed distribution estimate; gradient ascent is training
-  only, not happening in the demo. Secondary threshold-tuning chart
+  level, table at 0/25/50/75/100. Page 1 bell is plain zones +
+  thresholds; peak/slope determination (annotated bell, μ=mean(s),
+  f(μ)=1/(σ√2π), inflection μ±σ, derivative chart/table) moved to
+  the Training page with gradient ascent. Frozen model, no weight
+  update — session shift changes only the displayed distribution
+  estimate. Secondary threshold-tuning chart
   `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution`. Count
   framing: per-prompt triage Bernoulli(p), violations over n prompts
   Binomial(n, p); rare events → Poisson(λ=np), λ large → normal
