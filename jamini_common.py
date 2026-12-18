@@ -795,6 +795,88 @@ def bell_curve_data(caution, log=None):
     return rows
 
 
+def bell_peak(mu, sigma):
+    """Highest point of the bell: x = mu, height 1/(sigma*sqrt(2*pi))."""
+    return mu, 1.0 / (sigma * math.sqrt(2 * math.pi))
+
+
+def _truncated_total(mu, sigma):
+    return _normal_cdf(1.0, mu, sigma) - _normal_cdf(0.0, mu, sigma)
+
+
+def bell_density(x, mu, sigma):
+    """Chart density: normal PDF renormalized over [0, 1]."""
+    return _normal_pdf(x, mu, sigma) / _truncated_total(mu, sigma)
+
+
+def bell_derivative(x, mu, sigma):
+    """Slope f'(x) = -(x-mu)/sigma^2 * f(x) of the chart density.
+
+    Positive left of the peak, zero at x = mu, negative right;
+    steepest (largest |f'|) at the inflection points mu +/- sigma.
+    """
+    return -(x - mu) / (sigma * sigma) * bell_density(x, mu, sigma)
+
+
+def derivative_table(caution, log=None):
+    """Slope f'(x) at lo, mu-sigma, mu, mu+sigma, hi (session bell)."""
+    mu, sigma, _n = session_bell_params(log)
+    lo, hi = approval_band(caution)
+    points = [(f"lo = {lo:.2f}", lo),
+              (f"\u03bc\u2212\u03c3 = {mu - sigma:.3f}", mu - sigma),
+              (f"\u03bc (peak) = {mu:.3f}", mu),
+              (f"\u03bc+\u03c3 = {mu + sigma:.3f}", mu + sigma),
+              (f"hi = {hi:.2f}", hi)]
+    rows = []
+    for label, x in points:
+        slope = bell_derivative(x, mu, sigma)
+        rows.append({
+            "Point": label, "x": round(x, 3),
+            "f(x) density": round(bell_density(x, mu, sigma), 3),
+            "f\u2032(x) slope": round(slope, 3) + 0.0,
+            "Reading": ("peak \u2014 slope 0" if x == mu else
+                        "rising" if slope > 0 else "falling"),
+        })
+    return rows
+
+
+def derivative_curve_data(log=None):
+    """f'(x) points over P(violation) 0-1 for the slope mini-chart."""
+    mu, sigma, _n = session_bell_params(log)
+    return [{"P(violation)": i / 100,
+             "f\u2032(x) slope": bell_derivative(i / 100, mu, sigma)}
+            for i in range(101)]
+
+
+def derivative_chart(log=None):
+    """Altair slope curve f'(x) with zero line + key-point markers."""
+    import altair as alt
+
+    mu, sigma, _n = session_bell_params(log)
+    data = alt.Data(values=derivative_curve_data(log))
+    line = alt.Chart(data).mark_line(
+        color="#7c3aed", strokeWidth=2, interpolate="monotone").encode(
+        x=alt.X("P(violation):Q", scale=alt.Scale(domain=[0, 1]),
+                title="P(violation)"),
+        y=alt.Y("f\u2032(x) slope:Q", title="f\u2032(x)"),
+    )
+    zero = alt.Chart(alt.Data(values=[{"y": 0}])).mark_rule(
+        color="#0b3b36", strokeDash=[4, 3]).encode(y="y:Q")
+    markers = alt.Chart(alt.Data(values=[
+        {"x": mu - sigma, "y": bell_derivative(mu - sigma, mu, sigma),
+         "label": "\u03bc\u2212\u03c3 steepest +"},
+        {"x": mu, "y": 0.0, "label": "\u03bc slope 0"},
+        {"x": mu + sigma, "y": bell_derivative(mu + sigma, mu, sigma),
+         "label": "\u03bc+\u03c3 steepest \u2212"},
+    ]))
+    points = markers.mark_point(filled=True, size=70,
+                                color="#7c3aed").encode(x="x:Q", y="y:Q")
+    labels = markers.mark_text(dy=-10, fontSize=10,
+                               color="#0b3b36").encode(
+        x="x:Q", y="y:Q", text="label:N")
+    return (line + zero + points + labels).properties(height=150)
+
+
 def bell_zone_table(log=None):
     """Zone area shares (%) at caution 0/25/50/75/100 (session bell)."""
     rows = []
@@ -844,17 +926,22 @@ def binomial_table():
 
 
 def bell_curve_chart(caution, log=None):
-    """Altair bell curve, zones shaded, threshold rules at lo/hi."""
+    """Altair bell curve, zones shaded, threshold rules at lo/hi,
+    peak marker at x=mu and inflection markers at mu +/- sigma."""
     import altair as alt
 
     lo, hi = approval_band(caution)
+    mu, sigma, _n = session_bell_params(log)
+    _peak_x, peak_height = bell_peak(mu, sigma)
+    peak_y = bell_density(mu, mu, sigma)
     data = alt.Data(values=bell_curve_data(caution, log))
     zones = ["Allow", "Ask owner", "Refuse"]
     colours = ["#0f766e", "#d97706", "#b91c1c"]
     base = alt.Chart(data).encode(
         x=alt.X("P(violation):Q", scale=alt.Scale(domain=[0, 1]),
                 title="P(violation)"),
-        y=alt.Y("Density:Q", title="Density"),
+        y=alt.Y("Density:Q", title="Density",
+                scale=alt.Scale(domain=[0, peak_y * 1.22])),
     )
     area = base.mark_area(opacity=0.55, interpolate="monotone").encode(
         color=alt.Color("Zone:N", scale=alt.Scale(domain=zones,
@@ -871,7 +958,23 @@ def bell_curve_chart(caution, log=None):
         {"x": hi, "label": f"hi {hi:.2f}"},
     ])).mark_text(dy=-6, fontSize=11, color="#0b3b36").encode(
         x="x:Q", y=alt.value(12), text="label:N")
-    return (area + line + rules + labels).properties(height=280)
+    key_points = alt.Chart(alt.Data(values=[
+        {"x": mu, "y": peak_y,
+         "label": f"peak \u03bc={mu:.3f}, "
+                  f"f(\u03bc)=1/(\u03c3\u221a2\u03c0)={peak_height:.3f}"},
+        {"x": mu - sigma, "y": bell_density(mu - sigma, mu, sigma),
+         "label": f"\u03bc\u2212\u03c3={mu - sigma:.3f}"},
+        {"x": mu + sigma, "y": bell_density(mu + sigma, mu, sigma),
+         "label": f"\u03bc+\u03c3={mu + sigma:.3f}"},
+    ]))
+    points = key_points.mark_point(filled=True, size=80,
+                                   color="#7c3aed").encode(
+        x="x:Q", y="y:Q")
+    point_labels = key_points.mark_text(
+        dy=-12, fontSize=11, fontWeight="bold",
+        color="#0b3b36").encode(x="x:Q", y="y:Q", text="label:N")
+    return (area + line + rules + labels + points
+            + point_labels).properties(height=280)
 
 
 
@@ -1498,7 +1601,7 @@ def bare_page():
         audit_section()
     with right:
         caution_slider()
-        bell_graph_section()
+        bell_graph_section(show_peak_detail=True)
     questions_expander()
     with st.expander("Probability tuning model \u2014 tables"):
         probability_details_section()
@@ -1633,11 +1736,51 @@ def full_page():
         probability_details_section()
 
 
-def bell_graph_section():
+def peak_slope_panel(caution):
+    """How the highest peak + slope are determined (inference-time).
+
+    Compact panel under the bell on the L2 page. The model is already
+    trained and frozen at inference: peak/slope describe the score
+    distribution only. Session runs shift the displayed distribution
+    estimate, never the model weights.
+    """
+    mu, sigma, n_runs = session_bell_params()
+    _peak_x, peak_height = bell_peak(mu, sigma)
+    st.markdown("**Highest peak + slope \u2014 inference-time "
+                "(frozen model, no weight update)**")
+    st.caption(
+        f"1. Scores s\u1d62 = P(violation) per prompt (demo: verdict "
+        f"pseudo-scores, L2 backend pending) \u2192 peak location "
+        f"\u03bc = mean(s) = {mu:.3f}.  "
+        f"2. Width \u03c3 = sd(s) = {sigma:.3f} sets the height: "
+        f"peak f(\u03bc) = 1/(\u03c3\u221a2\u03c0) = {peak_height:.3f} "
+        f"(narrower \u03c3 \u2192 taller peak).  "
+        f"3. Session runs (n={n_runs}, prior weight 10) update only "
+        "this displayed \u03bc/\u03c3 estimate \u2014 the trained model "
+        "does not change.")
+    st.caption(
+        "Slope f\u2032(x) = \u2212(x\u2212\u03bc)/\u03c3\u00b2 \u00b7 f(x): "
+        "positive left of the peak, 0 at x=\u03bc, negative right; "
+        "steepest at the inflection points \u03bc\u00b1\u03c3 "
+        f"({mu - sigma:.3f} / {mu + sigma:.3f}). Gradient ascent / "
+        "score-function training (\u2207log p\u03b8(y|x), REINFORCE "
+        "mean baseline) is training only \u2014 not happening here; "
+        "see Explanation, \u201cScore and slope\u201d.")
+    try:
+        st.altair_chart(derivative_chart(), use_container_width=True)
+    except Exception:
+        st.line_chart(derivative_curve_data(), x="P(violation)",
+                      y="f\u2032(x) slope", height=150)
+    st.dataframe(derivative_table(caution), use_container_width=True,
+                 hide_index=True)
+
+
+def bell_graph_section(show_peak_detail=False):
     """Bell-curve graph + zone shares at the current Caution level.
 
-    Sits under the slider in the right column of the L2 page; also the
-    top half of the full probability section elsewhere.
+    Sits under the slider in the right column of the L2 page (with
+    the peak/slope panel); also the top half of the full probability
+    section elsewhere.
     """
     caution = st.session_state.get("caution", 50)
     lo, hi = approval_band(caution)
@@ -1692,6 +1835,8 @@ def bell_graph_section():
         f"Allow {shares['allow']:.1f}% \u00b7 "
         f"Ask owner {shares['ask']:.1f}% \u00b7 "
         f"Refuse {shares['refuse']:.1f}%")
+    if show_peak_detail:
+        peak_slope_panel(caution)
 
 
 def probability_details_section():
@@ -1872,6 +2017,11 @@ def score_and_slope_section():
     st.subheader("Score and slope")
     st.markdown(
         """
+**Inference-time, frozen model.** The model is already trained;
+peak/slope below describe its score distribution only -- no weight
+update happens in this demo, and session runs shift only the
+displayed $(\\mu,\\sigma)$ estimate, never the model.
+
 **Score.** $s = P(\\text{violation})$ is the triage answer
 probability returned by ggmlc `laya serve` `POST /v1/decide`
 (question 1: violation vs none; question 2 picks the category).
@@ -1908,7 +2058,8 @@ layer $C_{FN}$ (missed harm) dominates, pushing the operating
 point left, which is exactly what the approval band + ask-owner
 zone formalise.
 
-**Gradient ascent (policy gradient).** Objective
+**Gradient ascent (policy gradient) -- historical training
+only, not happening at inference.** Objective
 $J(\\theta)=E[R]$ over sampled answers $y\\sim p_\\theta(y\\mid x)$.
 Score function: $\\nabla_\\theta \\log p_\\theta(y\\mid x)$.
 REINFORCE: $\\nabla_\\theta J =

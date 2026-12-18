@@ -103,7 +103,15 @@ models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
   Clear audit resets to the prior) truncated to [0, 1], zones
   shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
   threshold lines + zone area % (normal CDF) at the current Caution
-  level, table at 0/25/50/75/100; secondary threshold-tuning chart
+  level, table at 0/25/50/75/100. Page 1 also annotates the
+  highest peak (marker at x=μ, `f(μ)=1/(σ√2π)`) and inflection
+  points μ±σ, with a compact inference-time panel under the bell:
+  μ=mean(s) peak location, σ=sd(s) width/height, slope
+  `f′(x)=−(x−μ)/σ²·f(x)` mini-chart + table at lo/μ−σ/μ/μ+σ/hi
+  (0 at peak, steepest μ±σ), updating with Caution + session runs.
+  Frozen model, no weight update — session shift changes only the
+  displayed distribution estimate; gradient ascent is training
+  only, not happening in the demo. Secondary threshold-tuning chart
   `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution`. Count
   framing: per-prompt triage Bernoulli(p), violations over n prompts
   Binomial(n, p); rare events → Poisson(λ=np), λ large → normal
