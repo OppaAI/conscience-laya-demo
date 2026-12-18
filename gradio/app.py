@@ -284,15 +284,6 @@ Phase 2 bake-off was planned and skipped: the only screened base
 failed the FP ≤2–3% gate (59.8% recall / 45.4% FP), so training
 started on the measured gap.
 
-## Stanford PAI course mapping
-| Week | Topic | Where it lands here |
-|---|---|---|
-| 1 | Core probability | P(violation), approval band as decision rule |
-| 2 | Random variables | Bernoulli trial → Binomial(n,p) counts |
-| 3 | Maximum likelihood | J(θ) mean log-likelihood, gradient ascent |
-| 4 | Logistic regression | triage head as calibrated binary score |
-| 5 | Neural networks | 322M encoder + heads, full fine-tune |
-| 6 | Probabilistic evaluation | recall/FP, calibration, grey-area band |
 """
 
 EXPLANATION_MD = """

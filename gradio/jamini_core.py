@@ -77,7 +77,7 @@ st=_Shim()
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-pai-visual-l2-8"
+MODULE_VERSION = "training-visual-l2-9"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -2080,7 +2080,7 @@ function render(){
   $("phaseOrig").textContent=ph.orig+" · renumbered";
   $("phaseTitle").textContent=ph.title;
   $("phaseDesc").textContent=ph.desc;
-  $("phaseConcept").innerHTML="<b>PAI concept</b>"+ph.concept;
+  $("phaseConcept").innerHTML="<b>Concept</b>"+ph.concept;
   $("phaseChips").innerHTML=ph.chips.map(function(c){
    var cls=/45\.4|Skipped|disclosed/.test(c)?"chip warn":"chip";
    return '<span class="'+cls+'">'+c+"</span>";}).join("");

@@ -4,7 +4,7 @@ Page 1 (default): Conscience Laya 1.0 (L2) — live CPU judge;
 first Judge downloads GGUF + static binary.
 Page 2: Jamini System (L0-L5) — L1/L3 downloads there.
 Page 3: Training — dataset, animated probabilistic model,
-gradient-ascent peak, PAI course mapping. No downloads.
+gradient-ascent peak. No downloads.
 Page 4: Explanation — architecture, evaluation, probability model,
 about/links merged into one page. Shared code lives in
 jamini_common.py; scenario, caution level, example filter and audit
@@ -24,7 +24,7 @@ import jamini_common as jc
 # old peak/slope panel and Explanation still said "Three pages").
 # Reload the shared module whenever its version marker does not match;
 # bump _JC_VERSION together with MODULE_VERSION in jamini_common.py.
-_JC_VERSION = "training-pai-visual-l2-8"
+_JC_VERSION = "training-visual-l2-9"
 if getattr(jc, "MODULE_VERSION", None) != _JC_VERSION:
     jc = importlib.reload(jc)
 
@@ -34,7 +34,7 @@ def training_page():
     jc.sidebar_examples()
     jc.header("Training — how Conscience Laya 1.0 was trained",
               "Dataset \u00b7 probabilistic model \u00b7 gradient "
-              "ascent peak \u00b7 PAI course mapping. No downloads.")
+              "ascent peak. No downloads.")
     jc.training_sections()
 
 

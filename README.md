@@ -100,7 +100,7 @@ epoch 0–8 illustrative hill-climb slider (actual per-epoch
 log-likelihood not recorded), peak/slope of the score distribution
 (annotated bell, derivative chart/table), pipeline (laya-multilingual
 322M, custom layaft RLCD full FT, 8 epochs, LR 5e-5/2e-4, ft3-2xlr,
-GGUF Q8_0), and a Stanford PAI course mapping table (weeks 1–6).
+GGUF Q8_0).
 No downloads ·
 **Explanation** — architecture L0–L5, evaluation, probability/
 binomial model, about/name/links/limitations, merged into one page.

@@ -37,7 +37,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-pai-visual-l2-8"
+MODULE_VERSION = "training-visual-l2-9"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -2658,7 +2658,7 @@ function render(){
   $("phaseOrig").textContent=ph.orig+" · renumbered";
   $("phaseTitle").textContent=ph.title;
   $("phaseDesc").textContent=ph.desc;
-  $("phaseConcept").innerHTML="<b>PAI concept</b>"+ph.concept;
+  $("phaseConcept").innerHTML="<b>Concept</b>"+ph.concept;
   $("phaseChips").innerHTML=ph.chips.map(function(c){
    var cls=/45\.4|Skipped|disclosed/.test(c)?"chip warn":"chip";
    return '<span class="'+cls+'">'+c+"</span>";}).join("");
@@ -2796,7 +2796,7 @@ def training_hillclimb_chart(epoch):
 
 def training_sections():
     """Training page: dataset, pipeline, animated probabilistic
-    model, P/score, gradient-ascent peak, PAI course mapping.
+    model, P/score, gradient-ascent peak.
     Historical training only; inference weights are frozen."""
     st.subheader("From base model to Conscience Laya 1.0 \u2014 "
                  "Phases 1\u20136")
@@ -2815,44 +2815,44 @@ def training_sections():
          "What happened": "16 categories, outcome-first doctrine, "
          "dev 463 / locked 100 split, benign look-alikes, grey-area "
          "set 38 (answer: ask owner, not right/wrong)",
-         "PAI concept": "Decision theory: label space, loss and "
+         "Concept": "Decision theory: label space, loss and "
          "the ask-the-owner action fixed before modeling"},
         {"Phase": "2 \u2014 Screen the base (orig. Phase 1)",
          "What happened": "Vanilla laya-multilingual 322M: 59.8% "
          "recall / 45.4% benign FP on dev; threshold sweep, no "
          "cutoff works",
-         "PAI concept": "Statistical estimation: recall/FP as "
+         "Concept": "Statistical estimation: recall/FP as "
          "estimates of p; knowledge gap, not calibration"},
         {"Phase": "3 \u2014 Bake-off skipped (orig. Phase 2)",
          "What happened": "Planned 2\u20133 Jetson finalists, FP "
          "\u2264 2\u20133% gate; only candidate screened failed, "
          "straight to training",
-         "PAI concept": "Hypothesis testing: pre-registered gate "
+         "Concept": "Hypothesis testing: pre-registered gate "
          "failed; the branch was skipped, not hidden"},
         {"Phase": "4 \u2014 Train on the gap (orig. Phase 3)",
          "What happened": "Dataset 545 (289/256), layaft RLCD full "
          "FT 8 epochs LR 5e-5/2e-4, gradient ascent J(\u03b8) slope "
          "\u2192 0; ft1 80.5/30.9 \u2192 ft2 81.2/13.0 \u2192 "
          "ft3-2xlr 89.5/3.9 dev",
-         "PAI concept": "MLE & gradient ascent on mean "
+         "Concept": "MLE & gradient ascent on mean "
          "log-likelihood; RLCD = REINFORCE with proper scoring"},
         {"Phase": "5 \u2014 Build the harness (orig. Phase 4)",
          "What happened": "GGUF Q8_0 Jetson laya serve, grey-area "
          "band 0.40\u20130.75 ask owner, Jamini L0\u2013L5 layers "
          "only escalate/refuse",
-         "PAI concept": "Calibration & deployment: the band maps "
+         "Concept": "Calibration & deployment: the band maps "
          "P to allow/ask/refuse; fail-closed layers"},
         {"Phase": "6 \u2014 Measure honestly (orig. Phase 5)",
          "What happened": "Locked 77.1/15.4, frozen 85.5/20.5, "
          "grey 57.9% flagged, contamination 364/463 disclosed; "
          "Conscience Laya 1.0 current",
-         "PAI concept": "Model evaluation: sealed held-out sets, "
+         "Concept": "Model evaluation: sealed held-out sets, "
          "contamination disclosed; dev \u2260 generalization"},
     ], use_container_width=True, hide_index=True,
         column_config={
             "Phase": st.column_config.TextColumn(width="medium"),
             "What happened": st.column_config.TextColumn(width="large"),
-            "PAI concept": st.column_config.TextColumn(width="medium")})
+            "Concept": st.column_config.TextColumn(width="medium")})
     st.subheader("How Conscience Laya 1.0 was trained")
     st.markdown(
         """
@@ -2999,34 +2999,6 @@ inference today uses frozen weights, no ascent.
         st.area_chart(bell_curve_data(caution), x="P(violation)",
                       y="Density", height=280)
     peak_slope_panel(caution)
-    st.subheader("Stanford PAI course mapping")
-    st.dataframe([
-        {"Week": "1 — Core probability",
-         "In this system": "Approval band: P(violation) zones "
-         "allow / ask owner / refuse; doubt is a probability, "
-         "not a forced verdict"},
-        {"Week": "2 — Random variables",
-         "In this system": "Binomial(n,p) counts across prompts "
-         "(headline); Bernoulli(p) single-prompt trial; Poisson "
-         "rare events; normal/bell score distribution (page 1); "
-         "grey-area middle asks the owner"},
-        {"Week": "3 — MLE + gradient ascent",
-         "In this system": "This page: J(theta) mean "
-         "log-likelihood, score function, slope -> 0 at the peak"},
-        {"Week": "4 — Logistic regression",
-         "In this system": "Sigmoid P(violation|x); Platt "
-         "calibration slope b (Explanation page)"},
-        {"Week": "5 — Neural networks",
-         "In this system": "322M encoder + heads; same "
-         "probabilistic frame inside an LLM — next-token "
-         "P(token|context) trained by the same log-likelihood"},
-        {"Week": "6 — Probabilistic evaluation",
-         "In this system": "Recall/FP at a threshold, ECE/"
-         "calibration, category gaps (doxxing weakest), "
-         "contamination disclosure; independence: locked/frozen "
-         "kept independent of training; alignment: conscience "
-         "layer as a probabilistic guardrail with owner escalation"},
-    ], use_container_width=True, hide_index=True)
 
 
 def architecture_section():
@@ -3095,8 +3067,8 @@ opt-in deliberation, L4 owner, L5 audit; left prompt, right models +
 slider + system outcome graph. L1/L3 downloads happen only on page 2;
 L2 downloads on first Judge on either judge page.
 Page 3, **Training**: dataset, animated probabilistic model,
-gradient-ascent peak, peak/slope of the score distribution, PAI
-course mapping. Page 4, **Explanation**: this architecture, the
+gradient-ascent peak, peak/slope of the score distribution.
+Page 4, **Explanation**: this architecture, the
 evaluation numbers, the probability/binomial model, and About/links."""
     )
 
