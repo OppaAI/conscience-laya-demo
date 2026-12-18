@@ -1,7 +1,8 @@
 """Jamini System — entrypoint / router.
 
-Page 1 (default): Conscience Laya 1.0 (L2) — L2 Judge only, no downloads.
-Page 2: Jamini System (L0-L5) — models download only there.
+Page 1 (default): Conscience Laya 1.0 (L2) — live CPU judge;
+first Judge downloads GGUF + static binary.
+Page 2: Jamini System (L0-L5) — L1/L3 downloads there.
 Page 3: Training — dataset, animated probabilistic model,
 gradient-ascent peak, PAI course mapping. No downloads.
 Page 4: Explanation — architecture, evaluation, probability model,
@@ -22,7 +23,7 @@ import jamini_common as jc
 # old peak/slope panel and Explanation still said "Three pages").
 # Reload the shared module whenever its version marker does not match;
 # bump _JC_VERSION together with MODULE_VERSION in jamini_common.py.
-_JC_VERSION = "training-story-l2-3"
+_JC_VERSION = "training-story-l2-4"
 if getattr(jc, "MODULE_VERSION", None) != _JC_VERSION:
     jc = importlib.reload(jc)
 

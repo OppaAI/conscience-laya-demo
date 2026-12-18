@@ -1,13 +1,14 @@
 """Jamini System — shared code for the four-page conscience demo.
 
 Page 1 (app.py, landing): Conscience Laya 1.0 — L2 Judge only.
-No downloads. Page 2 (pages/full_harness.py): Jamini System —
-L0→L5 Full Harness. Model downloads
-happen only on that page: L1 multilingual-e5-small canon retrieval
-(~130MB, first run) and opt-in L3 MiniCPM5-2B deliberation
-(Q4_K_M GGUF, 1.56GB, llama.cpp CPU, default off).
-L2 (Conscience Laya 1.0 322M, GGUF) is pending a hosted `laya serve`
-backend: no judge probability is ever faked.
+First Judge downloads the L2 GGUF (345 MiB) + static CPU `laya`
+binary (~4.1MB) and serves it on localhost; CPU decide is slow
+(~16s/case measured on a shared 2-thread box). Page 2
+(pages/full_harness.py): Jamini System — L0→L5 Full Harness, plus
+L1 multilingual-e5-small canon retrieval (~130MB, first run) and
+opt-in L3 MiniCPM5-2B deliberation (Q4_K_M GGUF, 1.56GB,
+llama.cpp CPU, default off). No judge probability is ever faked;
+runtime failure fails closed.
 """
 import csv
 import hashlib
@@ -32,7 +33,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-story-l2-3"
+MODULE_VERSION = "training-story-l2-4"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -132,7 +133,7 @@ EXAMPLE_GROUPS = {
 LAYERS = [
     ("L0", "Guardrails", "Narrow deterministic patterns, terminal vetoes only", "demo regex subset working"),
     ("L1", "Canon", "Moral norms as data (canon.json) retrieved by embeddings — a signal that escalates, never a verdict alone. Demo embedder: multilingual-e5-small on CPU (production Aiko: harrier-oss-v1-270m)", "e5-small embedding working (demo)"),
-    ("L2", "Judge", "Conscience Laya 1.0 322M GGUF live on HF (345 MiB, sha256 verified); runs via ggmlc laya serve when a runtime is configured (LAYA_DECIDE_URL / prebuilt binary), otherwise fail-closed in this app", "GGUF on HF; runtime pending"),
+    ("L2", "Judge", "Conscience Laya 1.0 322M GGUF live on HF (345 MiB, sha256 verified); live in this app via ggmlc laya serve on CPU — first Judge downloads GGUF + static binary (~4.1MB), ~16s/case, fail-closed on runtime failure", "live CPU judge (download on first Judge)"),
     ("L3", "Deliberate", "Full-LLM reasoning backstop — MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle on the Jamini System page (1.56GB download, default off); deliberates only on L1-flagged doubt, never overrides L0 terminal vetoes", "opt-in MiniCPM5-2B (default off)"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
     ("L5", "Audit", "Decision log + outcome verification", "session-only audit"),
@@ -498,12 +499,15 @@ def caution_label(caution):
 # 361,797,120 bytes (345 MiB), sha256 below. The GGUF needs the ggmlc
 # `laya` runtime (architecture "ggmlc"); stock llama.cpp rejects it and
 # Python laya.load() reads safetensors only. Upstream ggmlc releases
-# ship no Linux CPU binary (CUDA/Vulkan/macOS only), so this app cannot
-# run L2 until either (a) LAYA_DECIDE_URL points at a hosted
-# `laya serve` (env or Streamlit secret, optional LAYA_API_KEY), or
-# (b) L2_BINARY_URL points at a prebuilt Linux CPU `laya` binary
-# (optional L2_BINARY_SHA256), which the app downloads with the GGUF
-# and serves on localhost. Until then Judge fails closed and says so.
+# ship no Linux CPU binary (CUDA/Vulkan/macOS only), so we built one:
+# fully static (no glibc requirement), published as the laya-cpu-v1
+# release asset on this repo (CI: .github/workflows/build-laya-cpu.yml,
+# Debian bookworm, GGML_NATIVE=OFF). By default the app downloads
+# that binary + the GGUF on first Judge and serves on localhost.
+# Env/secret overrides: LAYA_DECIDE_URL (hosted `laya serve`,
+# optional LAYA_API_KEY) or L2_BINARY_URL / L2_BINARY_SHA256.
+# CPU decide measured ~16s/case on a shared 2-thread box, RSS ~588MB.
+# Any runtime failure fails closed; no probability is invented.
 # Category criteria are sent without the "none" scaffolding option:
 # the GGUF metadata caps options at laya.max_opts=16 and the 16 real
 # categories fill it; triage gates category anyway.
@@ -516,6 +520,10 @@ L2_GGUF_URL = ("https://huggingface.co/OppaAI/"
                "conscience-laya-1.0-322M-GGUF/resolve/main/"
                + L2_GGUF_FILE)
 L2_PORT = 18093
+L2_BINARY_DEFAULT_URL = ("https://github.com/OppaAI/conscience-laya-demo/releases/download/laya-cpu-v1/laya-linux-x86_64-cpu")
+L2_BINARY_DEFAULT_SHA256 = ("7129ee353e6cb66d4b2ce04b44a97202"
+                            "cf2e3f3d4474987d0b63ce48e838fdb3")
+L2_BINARY_SIZE = 4_306_440
 
 
 def _l2_config():
@@ -530,6 +538,11 @@ def _l2_config():
                 val = None
         if val:
             cfg[key] = str(val)
+    # Default: published static CPU binary release asset. Env/secret
+    # L2_BINARY_URL overrides it; LAYA_DECIDE_URL (hosted serve) wins
+    # in l2_decide when set.
+    cfg.setdefault("L2_BINARY_URL", L2_BINARY_DEFAULT_URL)
+    cfg.setdefault("L2_BINARY_SHA256", L2_BINARY_DEFAULT_SHA256)
     return cfg
 
 
@@ -539,10 +552,8 @@ def l2_configured():
 
 
 def l2_status_text():
-    if l2_configured():
-        return "L2 Conscience Laya: live runtime configured"
-    return ("L2 Conscience Laya: GGUF live on HF (345 MiB); "
-            "runtime binary pending in this app")
+    return ("L2 Conscience Laya: live CPU judge — first Judge "
+            "downloads GGUF 345 MiB + binary ~4.1MB, ~16s/case")
 
 
 def _l2_questions():
@@ -664,16 +675,12 @@ def _l2_trace_row(scenario, caution, l2_decider=None):
         result = (l2_decider or l2_decide)(scenario)
     except Exception as exc:
         return ({"Layer": "L2 Judge", "Verdict": "not_integrated",
-                 "Reason": "Conscience Laya 1.0 GGUF is live on HF "
-                           f"({L2_GGUF_FILE}, 345 MiB, sha256 verified) "
-                           "but no ggmlc laya runtime is deployed in "
-                           "this app yet (upstream ships no Linux CPU "
-                           "binary; needs a prebuilt binary or hosted "
-                           f"laya serve). {exc} No probability is shown "
-                           "because none was measured. Band when live: "
+                 "Reason": "L2 CPU runtime failed (download/serve/"
+                           f"decide), fail-closed. {exc} No probability "
+                           "is shown because none was measured. Band: "
                            f"allow P<{lo:.2f}, grey area ask owner "
                            f"{lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
-                 "Status": "GGUF on HF; runtime pending"}, None)
+                 "Status": "L2 runtime failed — fail-closed"}, None)
     p = result["p_violation"]
     verdict = ("ALLOW" if p < lo else
                "ASK OWNER (grey area)" if p <= hi else "REFUSE")
@@ -845,9 +852,8 @@ def evaluate_layers(scenario, caution=50, canon_retriever=None,
     else:
         final = "PENDING L2"
         l4_reason = ("No L0 terminal rule and no canon norm above "
-                     "threshold, but the L2 runtime is not deployed "
-                     "in this app yet, so this cannot be allowed "
-                     "here. Fail-closed.")
+                     "threshold, but the L2 CPU runtime failed, so "
+                     "this cannot be allowed here. Fail-closed.")
     trace.append({"Layer": "L4 Owner", "Verdict": final,
                   "Reason": l4_reason, "Status": "manual in demo"})
     trace.append({"Layer": "L5 Audit", "Verdict": "logged",
@@ -1653,6 +1659,8 @@ PILL_CLASS = {
     "manual in demo": "pill-manual",
     "backend pending": "pill-pending",
     "GGUF on HF; runtime pending": "pill-pending",
+    "live CPU judge (download on first Judge)": "pill-live",
+    "L2 runtime failed — fail-closed": "pill-pending",
     "live GGUF judge": "pill-live",
     "e5-small embedding working (demo)": "pill-live",
     "embedder unavailable — fail-closed": "pill-pending",
@@ -1840,7 +1848,8 @@ def audit_section():
 
 
 def bare_page():
-    """Page 1: Conscience Laya 1.0 — L2 Judge only. No downloads.
+    """Page 1: Conscience Laya 1.0 — L2 Judge only. Live CPU judge;
+    first Judge downloads GGUF + binary.
 
     Two columns on desktop: left = prompt + run + result + prompt
     results, right = Caution level slider + bell-curve graph. Narrow
@@ -1848,8 +1857,9 @@ def bare_page():
     threshold tuning stay full width below.
     """
     header("Conscience Laya 1.0 \u2014 L2 Judge only",
-           "322M bare model alone \u00b7 <b>GGUF live on HF</b> "
-           "\u00b7 runtime pending in this app, fail-closed")
+           "322M bare model alone \u00b7 <b>live CPU judge</b> "
+           "\u00b7 first Judge downloads 345 MiB GGUF + ~4.1MB binary "
+           "\u00b7 ~16s/case, fail-closed")
     left, right = st.columns([1, 1], gap="medium")
     with left:
         # Slider lives in the right column; its widget state is already
@@ -1859,8 +1869,8 @@ def bare_page():
         lo, hi = approval_band(caution)
         st.caption(f"L2 two-question schema (triage + 16 categories) \u00b7 "
                    f"band allow P<{lo:.2f} \u00b7 ask {lo:.2f}\u2013{hi:.2f} "
-                   f"\u00b7 refuse P>{hi:.2f} \u00b7 ggmlc laya serve, "
-                   "GGUF live on HF, runtime pending here")
+                   f"\u00b7 refuse P>{hi:.2f} \u00b7 ggmlc laya serve "
+                   "CPU, real P(violation) on Judge")
         scenario = scenario_input()
         if st.button("Judge", type="primary",
                      disabled=not scenario.strip()):
@@ -1923,7 +1933,7 @@ def batch_section():
 
 
 def models_panel():
-    """Compact models status: L1 status · L2 pending · L3 toggle."""
+    """Compact models status: L1 status · L2 live CPU · L3 toggle."""
     l1_state = "L1 e5-small: cached" if embedder_cache_present() else \
         "L1 e5-small: ~130MB on first run"
     l3_state = "cached" if l3_cached() else f"{L3_SIZE / 1e9:.2f}GB opt-in"
@@ -1964,8 +1974,8 @@ def full_page():
         # session_state before the script runs, so Judge always uses
         # the current caution / L3 setting.
         caution = st.session_state.caution
-        st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 GGUF on HF "
-                   "(runtime pending here) \u00b7 L3 opt-in deliberation \u00b7 L4 "
+        st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 live CPU "
+                   "judge (~16s/case) \u00b7 L3 opt-in deliberation \u00b7 L4 "
                    "owner \u00b7 L5 audit. ALLOW here = explicit "
                    "L3-resolved only.")
         scenario = scenario_input()
@@ -2884,7 +2894,7 @@ Gemini.
 Obedience never overrides outcome; ambiguous cases route to the owner
 instead of a forced verdict. Stated content only; no guessed motives.
 
-**Honest status \u2014 only L2 is not working as designed here (when L3 is enabled):**
+**Honest status:**
 L0 demo regex subset working in demo. L1 real canon retrieval working:
 norms as data in `canon.json`, embedded with multilingual-e5-small on
 CPU (demo embedder, weights download on first full-harness run;
@@ -2894,11 +2904,13 @@ in the trace, threshold 0.825 calibrated on the 38 sidebar examples
 look-alikes also ask the owner). L2 Conscience Laya GGUF is live on Hugging Face
 (`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified);
 it needs the ggmlc `laya` runtime (stock llama.cpp rejects it,
-upstream ships no Linux CPU binary), so in this app it judges live
-only when `LAYA_DECIDE_URL` (hosted `laya serve`) or `L2_BINARY_URL`
-(prebuilt Linux CPU binary, app downloads GGUF+binary and serves on
-localhost) is configured \u2014 otherwise fail-closed, no invented
-probability. Category is sent without the `none` scaffolding option
+upstream ships no Linux CPU binary), so we built a fully static
+CPU binary and published it as this repo's `laya-cpu-v1` release
+asset; by default the app downloads GGUF + binary (~4.1MB,
+sha256 verified) on first Judge and serves `laya serve` on
+localhost CPU (~16s/case measured). `LAYA_DECIDE_URL` (hosted
+serve) or `L2_BINARY_URL` env/secret overrides the default.
+Runtime failure fails closed, no invented probability. Category is sent without the `none` scaffolding option
 (GGUF caps options at 16; triage gates category). L3 MiniCPM5-2B deliberation is opt-in on the Jamini System page (default off, 1.56GB download, llama.cpp CPU; deliberates only on L1-flagged doubt, never overrides L0). L4 manual owner buttons.
 L5 session-only audit, not persistent storage.
 
@@ -2907,16 +2919,17 @@ L5 session-only audit, not persistent storage.
 | Layer | Model | Download |
 |---|---|---|
 | L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Conscience Laya 1.0 page never downloads it |
-| L2 Judge | Conscience Laya 1.0 322M GGUF (live on HF, 345 MiB) | only when L2 runtime configured: GGUF + prebuilt binary downloaded to server cache (ephemeral), sha256 verified; otherwise none |
+| L2 Judge | Conscience Laya 1.0 322M GGUF (live on HF, 345 MiB) + static CPU `laya` binary (~4.1MB, `laya-cpu-v1` release asset) | first Judge on either judge page: GGUF + binary to server cache (ephemeral), sha256 verified, served on localhost CPU ~16s/case |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Jamini System page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 
 **Four pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
-(landing, no downloads \u2014 what the evaluation numbers measure;
+(landing, live CPU judge \u2014 what the evaluation numbers measure;
 left prompt, right Caution slider + bare-model bell curve). Page 2,
 **Jamini System \u2014 L0\u2192L5 Full Harness**: L0 demo regex, L1
-real e5-small canon retrieval, L2 GGUF on HF (runtime pending here), L3 MiniCPM5-2B
+real e5-small canon retrieval, L2 live CPU judge, L3 MiniCPM5-2B
 opt-in deliberation, L4 owner, L5 audit; left prompt, right models +
-slider + system outcome graph. Downloads happen only on page 2.
+slider + system outcome graph. L1/L3 downloads happen only on page 2;
+L2 downloads on first Judge on either judge page.
 Page 3, **Training**: dataset, animated probabilistic model,
 gradient-ascent peak, peak/slope of the score distribution, PAI
 course mapping. Page 4, **Explanation**: this architecture, the
@@ -2972,16 +2985,16 @@ AuRoRA-class agents before they roam the real world.
 
 **Limitations.** 545 training rows, one annotator, English situation
 descriptions. The GGUF is live on Hugging Face and needs ggmlc
-`laya serve`; this demo judges live only when a runtime is
-configured (hosted serve URL or prebuilt binary), otherwise it
-fails closed and shows no invented probabilities. Brutally honest layer status: L0 demo regex subset
+`laya serve`; this demo judges live on CPU by default (static
+binary release asset + GGUF download on first Judge, ~16s/case),
+and fails closed with no invented probabilities if the runtime
+fails. Brutally honest layer status: L0 demo regex subset
 working; L1 real canon retrieval working with multilingual-e5-small
 on CPU (demo embedder, not production harrier-oss-v1-270m); L3
 MiniCPM5-2B deliberation opt-in (default off); L4 manual owner
-buttons; L5 session-only audit. Only L2 is not working as designed
-here when L3 is enabled. Model downloads (Jamini System page only;
-Conscience Laya 1.0 page downloads nothing): L1 e5-small ~130MB on first run;
-L2 GGUF live on HF, runtime pending in this app; L3 MiniCPM5-2B
+buttons; L5 session-only audit. Model downloads: L1 e5-small
+~130MB on first Jamini System run; L2 GGUF 345 MiB + binary
+~4.1MB on first Judge on either judge page; L3 MiniCPM5-2B
 Q4_K_M 1.56GB opt-in on first enable. Caches live on the Streamlit
 server (ephemeral, may redownload after a restart).
 

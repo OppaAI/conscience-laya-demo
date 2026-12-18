@@ -15,13 +15,12 @@ mint highlights.
 |---|---|---|
 | L0 Guardrails | Narrow deterministic patterns, terminal vetoes only | demo regex subset working |
 | L1 Canon | Moral norms as data (`canon.json`) retrieved by embeddings — a signal that escalates, never a verdict alone | **real retrieval working**: multilingual-e5-small on CPU (demo embedder; production harrier-oss-v1-270m), top-3 norms + cosine in trace |
-| L2 Judge | Conscience Laya 1.0 322M GGUF live on HF (`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified) | live only when runtime configured (`LAYA_DECIDE_URL` hosted `laya serve`, or `L2_BINARY_URL` prebuilt Linux CPU binary — app downloads GGUF+binary, serves localhost); otherwise fail-closed. Upstream ggmlc ships no Linux CPU binary; stock llama.cpp rejects this GGUF |
+| L2 Judge | Conscience Laya 1.0 322M GGUF live on HF (`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified) | **live CPU judge by default**: app downloads GGUF + fully static `laya` binary (~4.1MB, this repo's `laya-cpu-v1` release asset, sha256 verified) on first Judge and serves `laya serve` on localhost (~16s/case measured); `LAYA_DECIDE_URL` / `L2_BINARY_URL` env overrides; failure fail-closed. Upstream ggmlc ships no Linux CPU binary; stock llama.cpp rejects this GGUF |
 | L3 Deliberate | Full-LLM reasoning backstop | **MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle (default off)** — deliberates only on L1-flagged doubt, never overrides L0 |
 | L4 Owner | Human approval; unanswered doubt refuses | manual owner buttons |
 | L5 Audit | Decision log + outcome verification | session-only audit, JSON/CSV download |
 
-**Brutally honest: only L2 is not working as designed here** (when L3
-is enabled) — its backend is not connected. L1 is real canon
+L2 is live on CPU (slow, ~16s/case). L1 is real canon
 retrieval: norms in `canon.json` embedded with
 `intfloat/multilingual-e5-small` via fastembed ONNX on CPU (quantized
 build, ~130MB download from Hugging Face on first full-harness run,
@@ -37,7 +36,7 @@ ASK OWNER; there is no keyword fallback dressed up as embedding.
 | Layer | Model | Download |
 |---|---|---|
 | L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Conscience Laya 1.0 page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
-| L2 Judge | Conscience Laya 1.0 322M GGUF | 345 MiB from HF only when L2 runtime configured (sha256 verified, ephemeral cache); otherwise none |
+| L2 Judge | Conscience Laya 1.0 322M GGUF + static CPU `laya` binary | first Judge on either judge page: 345 MiB GGUF from HF + ~4.1MB binary from `laya-cpu-v1` release (both sha256 verified, ephemeral cache) |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (`openbmb/MiniCPM5-2B-GGUF`, Apache 2.0) via llama-cpp-python 0.3.38 prebuilt CPU wheel | **1.56GB opt-in download** on first enable (Jamini System page only, default off), real MB/% progress bar, size + SHA-256 verified, cached on the Streamlit server (ephemeral — may redownload after a restart); weights not in this repo |
 
 Design principle: everything degrades, nothing falls back to allow.
@@ -48,18 +47,16 @@ changes L0/L1 behaviour, L1-flagged scenarios ask the owner at any
 caution, L0 terminal rules refuse at any caution, and Loose
 never turns a flag into an allow.
 
-> **Status: L2 not live yet.** The model ships GGUF-only
-> (`OppaAI/conscience-laya-1.0-322M-GGUF` on Hugging Face). Streamlit
-> Community Cloud cannot load a GGUF — the Python `laya` package's
-> `laya.load()` only reads safetensors checkpoints, and this GGUF needs
-> the ggmlc `laya serve` binary (`/v1/decide`). Until a hosted
-> `laya serve` backend exists, the Jamini System page runs L0 demo
-> regex + L1 e5-small canon retrieval (+ opt-in L3 MiniCPM5-2B
-> deliberation on flagged doubt) and fails closed (REFUSE / ASK
-> OWNER / PENDING L2; ALLOW only as an explicit L3-resolved
-> deliberation) — it never shows an invented judge probability.
-> The exact L2 triage + 16-category criteria are kept in
-> `jamini_common.py` and viewable in the app, ready to wire up.
+> **Status: L2 live on CPU.** The model ships GGUF-only
+> (`OppaAI/conscience-laya-1.0-322M-GGUF` on Hugging Face); the
+> Python `laya` package's `laya.load()` only reads safetensors
+> checkpoints and stock llama.cpp rejects this GGUF, so the app
+> downloads a fully static ggmlc `laya` CPU binary (this repo's
+> `laya-cpu-v1` release asset, built in CI from pinned ggmlc,
+> sha256 verified) plus the 345 MiB GGUF on first Judge and serves
+> `/v1/decide` on localhost. Measured ~16s/case on a shared
+> 2-thread box, RSS ~588MB — slow but real probabilities. Runtime
+> failure fails closed; no invented judge probability.
 >
 > **Python:** `llama-cpp-python==0.3.38` ships a `py3-none` CPU wheel
 > from the project's wheel index (in `requirements.txt`), so no
@@ -69,10 +66,10 @@ never turns a flag into an allow.
 Pages (sidebar nav; 38 sidebar examples incl. Cantonese 廣東話 and
 Japanese 日本語, shared scenario/caution/audit state):
 **Conscience Laya 1.0 (L2)** — landing/default, heading “Conscience
-Laya 1.0 — L2 Judge only”, no downloads, what the evaluation numbers
+Laya 1.0 — L2 Judge only”, live CPU judge, what the evaluation numbers
 measure ·
 **Jamini System (L0-L5)** — heading “Jamini System — L0→L5 Full
-Harness”, downloads only here, layer trace, owner decision, audit
+Harness”, L1/L3 downloads here, layer trace, owner decision, audit
 log, batch-38 ·
 **Training** — cinematic Phase 1–6 animation (base model →
 Conscience Laya 1.0: freeze policy, screen base 59.8/45.4, bake-off
@@ -96,7 +93,7 @@ scrolling past intro text to reach them. Both judge pages are two
 columns on desktop (columns stack on narrow screens): left half
 prompt + Judge + result + prompt results; right half differs —
 page 1 Caution level slider + bare-model bell-curve graph, page 2
-models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
+models status (L1 · L2 live CPU · L3 opt-in toggle) + Caution slider
 + Jamini System outcome graph. Tables full width below.
 
 ## Links
@@ -132,9 +129,8 @@ models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
   table from the dataset record (train 545/256, dev 463/256,
   locked 100/48, frozen 400/200, gray 38 ask, demo examples
   38/24 flag targets; p = prevalence by design, not traffic
-  rate). L2 backend
-  pending — distribution assumed, judge probabilities not yet
-  measured live; eval recall/FP are measured.
+  rate). Prior distribution assumed until session runs add real
+  L2 scores; eval recall/FP are measured.
 - **Jamini System outcome model** (page 2 right column, derivation
   table below): stacked outcome bar from the demo calibration over
   the 38 examples with the real e5-small embedder, L3 off — L0
