@@ -1,7 +1,7 @@
 ---
 title: Conscience Laya 1.0 L2 Judge
 emoji: 🧭
-colorFrom: teal
+colorFrom: green
 colorTo: green
 sdk: gradio
 app_file: app.py
