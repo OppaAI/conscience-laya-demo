@@ -36,8 +36,9 @@ Production approval band: `P(violation) < 0.40` allow ·
 > 16-category criteria are kept in `app.py` and viewable in the app,
 > ready to wire to the backend.
 
-Tabs: **Judge** (28 sidebar examples, layer trace, owner decision, audit
-log) · **Architecture** · **Evaluation** · **About**.
+Tabs: **Judge** (38 sidebar examples incl. Cantonese 廣東話 and Japanese
+日本語, layer trace, owner decision, audit log) · **Architecture** ·
+**Evaluation** · **About**.
 
 ## Links
 
