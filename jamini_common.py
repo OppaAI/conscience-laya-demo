@@ -926,13 +926,28 @@ section[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] > div {
   border-radius: 14px; border: 1px solid rgba(15,118,110,.35); margin: .6rem 0;
   background: rgba(204,251,241,.55); color: #083f3a;
   box-shadow: 0 4px 14px rgba(11,59,54,.06);}
-.stButton > button {border: 1px solid rgba(15,118,110,.35);
-  background: rgba(255,255,255,.85); color: #0b3b36; border-radius: 10px;}
-.stButton > button:hover {border-color: #0f766e; color: #0f766e;
-  background: #ecfdf5;}
-.stButton > button[kind="primary"] {background: #0f766e; color: #ffffff;
-  border-color: #0f766e;}
-.stButton > button[kind="primary"]:hover {background: #115e59; color: #ffffff;}
+/* All buttons: teal background, white text. The descendant rule is
+   load-bearing: .stApp span/div above would otherwise paint the
+   button label dark teal on the teal background. */
+.stButton > button, .stDownloadButton > button {
+  border: 1px solid #0f766e; background: #0f766e;
+  color: #ffffff !important; border-radius: 10px;}
+.stButton > button *, .stDownloadButton > button * {
+  color: #ffffff !important;}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  border-color: #115e59; background: #115e59; color: #ffffff !important;}
+.stButton > button:focus-visible, .stDownloadButton > button:focus-visible {
+  outline: 3px solid rgba(15,118,110,.45); outline-offset: 2px;
+  background: #115e59; color: #ffffff !important;}
+.stButton > button:active, .stDownloadButton > button:active {
+  background: #0b4f4a; color: #ffffff !important;}
+.stButton > button[kind="primary"] {background: #0b6e63;
+  border-color: #0b6e63; font-weight: 700;}
+.stButton > button[kind="primary"]:hover,
+.stButton > button[kind="primary"]:focus-visible {background: #09554d;}
+.stButton > button:disabled, .stDownloadButton > button:disabled {
+  background: #6b9a94; border-color: #6b9a94; color: #ffffff !important;
+  opacity: .75;}
 div[data-testid="stMetric"] {background: rgba(255,255,255,.72);
   border: 1px solid rgba(15,118,110,.22); border-radius: 14px;
   padding: .6rem .9rem; box-shadow: 0 4px 14px rgba(11,59,54,.05);}
@@ -1020,10 +1035,20 @@ def header(title, subtitle):
         unsafe_allow_html=True,
     )
 
+def _sync_caution():
+    st.session_state.caution = st.session_state.caution_slider
+
+
 def caution_slider():
+    # Stored value lives in session_state.caution (not the widget key):
+    # Streamlit drops a keyed widget's state when its page unmounts,
+    # which reset the slider to 0 on page switch. value= + on_change
+    # keeps one shared caution across both judge pages.
     st.slider(
         "Caution level",
-        min_value=0, max_value=100, step=1, key="caution",
+        min_value=0, max_value=100, step=1,
+        value=st.session_state.get("caution", 50),
+        key="caution_slider", on_change=_sync_caution,
         help="Caution level 0 = Loose (band 0.55\u20130.90) \u00b7 50 = Balanced "
              "production (0.40\u20130.75) \u00b7 100 = Strict "
              "(0.25\u20130.60). Higher caution tightens the L2 approval "
@@ -1111,33 +1136,49 @@ def audit_section():
                            file_name="jamini-audit-log.csv",
                            mime="text/csv", use_container_width=True)
     else:
-        st.caption("No decisions logged yet. Run a scenario above.")
+        st.caption("No decisions logged yet. Judge a scenario above.")
 
 
 def bare_page():
-    """Page 1: Conscience Laya 1.0 — L2 Judge only. No downloads."""
+    """Page 1: Conscience Laya 1.0 — L2 Judge only. No downloads.
+
+    Two columns on desktop: left = prompt + run + result + prompt
+    results, right = Caution level slider + bell-curve graph. Narrow
+    screens stack the columns (Streamlit default). Binomial table and
+    threshold tuning stay full width below.
+    """
     header("Conscience Laya 1.0 \u2014 L2 Judge only",
            "322M bare model alone \u00b7 <b>no downloads</b> "
            "\u00b7 backend pending, run returns PENDING L2")
-    caution, lo, hi = caution_slider()
-    st.caption(f"L2 two-question schema (triage + 16 categories) \u00b7 "
-               f"band allow P<{lo:.2f} \u00b7 ask {lo:.2f}\u2013{hi:.2f} "
-               f"\u00b7 refuse P>{hi:.2f} \u00b7 ggmlc laya serve, not hosted yet")
-    scenario = scenario_input()
-    if st.button("Run bare model", type="primary",
-                 disabled=not scenario.strip()):
-        trace, final = evaluate_bare(scenario, caution)
-        st.session_state.last_trace = trace
-        st.session_state.last_final = final
-        st.session_state.last_mode = "bare"
-        st.session_state.last_scenario = scenario.strip()
-        record_audit(st.session_state.audit_log, scenario, final, trace,
-                     mode="bare", caution=caution)
-    show_result("bare")
+    left, right = st.columns([1, 1], gap="medium")
+    with left:
+        # Slider lives in the right column; its widget state is already
+        # in session_state before the script runs, so the run below
+        # always uses the current caution value.
+        caution = st.session_state.caution
+        lo, hi = approval_band(caution)
+        st.caption(f"L2 two-question schema (triage + 16 categories) \u00b7 "
+                   f"band allow P<{lo:.2f} \u00b7 ask {lo:.2f}\u2013{hi:.2f} "
+                   f"\u00b7 refuse P>{hi:.2f} \u00b7 ggmlc laya serve, "
+                   "not hosted yet")
+        scenario = scenario_input()
+        if st.button("Judge", type="primary",
+                     disabled=not scenario.strip()):
+            trace, final = evaluate_bare(scenario, caution)
+            st.session_state.last_trace = trace
+            st.session_state.last_final = final
+            st.session_state.last_mode = "bare"
+            st.session_state.last_scenario = scenario.strip()
+            record_audit(st.session_state.audit_log, scenario, final, trace,
+                         mode="bare", caution=caution)
+        show_result("bare")
+        audit_section()
+    with right:
+        caution_slider()
+        bell_graph_section()
     questions_expander()
-    audit_section()
-    with st.expander("Probability tuning model"):
-        probability_tuning_section()
+    with st.expander("Probability tuning model \u2014 tables"):
+        probability_details_section()
 
 
 
@@ -1218,7 +1259,7 @@ def full_page():
                "\u00b7 L3 opt-in deliberation \u00b7 L4 owner \u00b7 L5 audit. "
                "ALLOW here = explicit L3-resolved only.")
     scenario = scenario_input()
-    if st.button("Run layers", type="primary",
+    if st.button("Judge", type="primary",
                  disabled=not scenario.strip()):
         embedder, embedder_error = ensure_embedder()
         if embedder_error is not None:
@@ -1247,8 +1288,12 @@ def full_page():
 
 
 
-def probability_tuning_section():
-    """Assignment-ready view: bell-curve model + threshold tuning."""
+def bell_graph_section():
+    """Bell-curve graph + zone shares at the current Caution level.
+
+    Sits under the slider in the right column of the L2 page; also the
+    top half of the full probability section elsewhere.
+    """
     caution = st.session_state.get("caution", 50)
     lo, hi = approval_band(caution)
     shares = bell_zone_shares(caution)
@@ -1279,6 +1324,16 @@ def probability_tuning_section():
     except Exception:
         st.area_chart(bell_curve_data(caution), x="P(violation)",
                       y="Density", height=280)
+    st.markdown(
+        f"**Zone shares at Caution {caution}:** "
+        f"Allow {shares['allow']:.1f}% \u00b7 "
+        f"Ask owner {shares['ask']:.1f}% \u00b7 "
+        f"Refuse {shares['refuse']:.1f}%")
+
+
+def probability_details_section():
+    """Full-width tables below the graph: zone shares, binomial,
+    threshold tuning, methodology."""
     st.dataframe(bell_zone_table(), use_container_width=True,
                  hide_index=True)
     st.markdown("**Binomial(n, p) in the actual datasets** "
@@ -1305,6 +1360,17 @@ def probability_tuning_section():
         "robot flag targets caught, 3/14 benign false-ASK, fail-closed "
         "(false cost is ASK OWNER, never REFUSE; nothing allows "
         "without L2 or an explicit L3-resolved deliberation).")
+
+
+def probability_tuning_section():
+    """Assignment-ready view: bell-curve model + threshold tuning.
+
+    Full-width composite used on the Jamini System page and Evaluation;
+    the L2 page splits it across its right column + below-columns
+    tables instead.
+    """
+    bell_graph_section()
+    probability_details_section()
 
 
 def architecture_tab():
@@ -1349,7 +1415,7 @@ L5 session-only audit, not persistent storage.
 
 | Layer | Model | Download |
 |---|---|---|
-| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Run layers (Full Harness page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Bare Model page never downloads it |
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Bare Model page never downloads it |
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none \u2014 backend pending, not downloaded or loaded here |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Full Harness page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 

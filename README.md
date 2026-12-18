@@ -36,7 +36,7 @@ ASK OWNER; there is no keyword fallback dressed up as embedding.
 
 | Layer | Model | Download |
 |---|---|---|
-| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Run layers (Jamini System page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Conscience Laya 1.0 page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Conscience Laya 1.0 page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none — backend pending, not downloaded or loaded here |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (`openbmb/MiniCPM5-2B-GGUF`, Apache 2.0) via llama-cpp-python 0.3.38 prebuilt CPU wheel | **1.56GB opt-in download** on first enable (Jamini System page only, default off), real MB/% progress bar, size + SHA-256 verified, cached on the Streamlit server (ephemeral — may redownload after a restart); weights not in this repo |
 
@@ -76,8 +76,12 @@ Harness”, compact
 models row (L1 status · L2 pending · L3 opt-in toggle), downloads
 only here, layer trace, owner decision, audit log ·
 **Architecture** · **Evaluation** · **About**.
-Prompt, Run and result sit at the top of both judge pages — no
-scrolling past intro text to reach them.
+Prompt, Judge and result sit at the top of both judge pages — no
+scrolling past intro text to reach them. The L2 page is two columns
+on desktop: left half prompt + Judge + result + prompt results, right
+half Caution level slider + bell-curve graph + zone shares; binomial
+table and threshold tuning full width below (columns stack on narrow
+screens).
 
 ## Links
 
@@ -88,8 +92,9 @@ scrolling past intro text to reach them.
 
 ## Assignment views
 
-- **Probability tuning model** (Evaluation page + expander below the
-  result on both judge pages): bell curve over P(violation) 0–1 —
+- **Probability tuning model** (right column of the L2 page under the
+  Caution slider, tables full width below; Evaluation page + expander
+  on the Jamini System page): bell curve over P(violation) 0–1 —
   illustrative Normal(μ=0.50, σ=0.18) truncated to [0, 1], zones
   shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
   threshold lines + zone area % (normal CDF) at the current Caution
