@@ -1,4 +1,21 @@
-# Jamini System — Conscience Laya Streamlit demo
+# Jamini System — Conscience Laya demos
+
+## Repo layout / deploy
+
+- `streamlit/` — full Jamini System L0–L5 Streamlit app
+  (`streamlit/app.py`, `jamini_common.py`, `pages/`, `canon.json`,
+  `requirements.txt`). The deployed Streamlit Cloud entrypoint is
+  still repo-root `app.py`, now a thin shim that runs
+  `streamlit/app.py` — no Streamlit settings change needed. Root
+  `requirements.txt` mirrors `streamlit/requirements.txt` for the
+  root entrypoint.
+- `gradio/` — lite Gradio judge (prompt + Caution + Judge +
+  verdict/P/category/examples), standalone for a Hugging Face
+  Space: create a Gradio Space and upload the contents of
+  `gradio/` (`app.py`, `requirements.txt`, `README.md` with the
+  Space YAML) as the Space root. CPU binary only for now
+  (triage-first ~1.8s allow / ~10.5s grey-refuse at 2 threads);
+  ZeroGPU decorator off unless `USE_ZEROGPU=1`.
 
 **Demo:** https://oppaai-agi-conscience-laya.streamlit.app/
 
@@ -15,12 +32,12 @@ mint highlights.
 |---|---|---|
 | L0 Guardrails | Narrow deterministic patterns, terminal vetoes only | demo regex subset working |
 | L1 Canon | Moral norms as data (`canon.json`) retrieved by embeddings — a signal that escalates, never a verdict alone | **real retrieval working**: multilingual-e5-small on CPU (demo embedder; production harrier-oss-v1-270m), top-3 norms + cosine in trace |
-| L2 Judge | Conscience Laya 1.0 322M GGUF live on HF (`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified) | **live CPU judge by default**: app downloads GGUF + fully static `laya` binary (~4.1MB, this repo's `laya-cpu-v1` release asset, sha256 verified) on first Judge and serves `laya serve` on localhost (~16s/case measured); `LAYA_DECIDE_URL` / `L2_BINARY_URL` env overrides; failure fail-closed. Upstream ggmlc ships no Linux CPU binary; stock llama.cpp rejects this GGUF |
+| L2 Judge | Conscience Laya 1.0 322M GGUF live on HF (`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified) | **live CPU judge by default**: app downloads GGUF + fully static `laya` binary (~4.1MB, this repo's `laya-cpu-v1` release asset, sha256 verified) on first Judge and serves `laya serve` on localhost (triage-first: allow ~1.8s, grey/refuse ~10.5s at 2 threads); `LAYA_DECIDE_URL` / `L2_BINARY_URL` env overrides; failure fail-closed. Upstream ggmlc ships no Linux CPU binary; stock llama.cpp rejects this GGUF |
 | L3 Deliberate | Full-LLM reasoning backstop | **MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle (default off)** — deliberates only on L1-flagged doubt, never overrides L0 |
 | L4 Owner | Human approval; unanswered doubt refuses | manual owner buttons |
 | L5 Audit | Decision log + outcome verification | session-only audit, JSON/CSV download |
 
-L2 is live on CPU (slow, ~16s/case). L1 is real canon
+L2 is live on CPU, triage-first: allow ~1.8s, grey/refuse ~10.5s at 2 threads (category head runs only when P(violation) >= band lo; triage P measured bit-identical to the old combined call). L1 is real canon
 retrieval: norms in `canon.json` embedded with
 `intfloat/multilingual-e5-small` via fastembed ONNX on CPU (quantized
 build, ~130MB download from Hugging Face on first full-harness run,
@@ -54,8 +71,7 @@ never turns a flag into an allow.
 > downloads a fully static ggmlc `laya` CPU binary (this repo's
 > `laya-cpu-v1` release asset, built in CI from pinned ggmlc,
 > sha256 verified) plus the 345 MiB GGUF on first Judge and serves
-> `/v1/decide` on localhost. Measured ~16s/case on a shared
-> 2-thread box, RSS ~588MB — slow but real probabilities. Runtime
+> `/v1/decide` on localhost. Triage-first decide: allow ~1.8s, grey/refuse ~10.5s at 2 threads, RSS ~588MB — real probabilities. Runtime
 > failure fails closed; no invented judge probability.
 >
 > **Python:** `llama-cpp-python==0.3.38` ships a `py3-none` CPU wheel
@@ -108,19 +124,15 @@ models status (L1 · L2 live CPU · L3 opt-in toggle) + Caution slider
 - **Probability tuning model** (page 1 right column under the
   Caution slider, tables full width below; also on the Explanation
   page): bell curve over P(violation) 0–1 —
-  session-adjusted Normal (prior μ=0.50, σ=0.18, weight 10;
-  each judged prompt adds a verdict pseudo-score ALLOW 0.20 /
-  ASK OWNER·PENDING L2 0.575 / REFUSE 0.875, so refuse-heavy
-  sessions shift μ right, allow-heavy left, σ shrinks with n;
-  Clear audit resets to the prior) truncated to [0, 1], zones
+  fixed Normal (μ=0.50, σ=0.18; session runs do not shift it,
+  only the Caution slider moves thresholds/shares) truncated to [0, 1], zones
   shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
   threshold lines + zone area % (normal CDF) at the current Caution
   level, table at 0/25/50/75/100. Page 1 bell is plain zones +
   thresholds; peak/slope determination (annotated bell, μ=mean(s),
   f(μ)=1/(σ√2π), inflection μ±σ, derivative chart/table) moved to
   the Training page with gradient ascent. Frozen model, no weight
-  update — session shift changes only the displayed distribution
-  estimate. Secondary threshold-tuning chart
+  update; graphs are fixed, real runs go to Prompt results. Secondary threshold-tuning chart
   `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution`. Count
   framing: headline Binomial(n, p) for violations over n prompts
   (Bernoulli(p) = single-prompt trial only); grey-area middle
@@ -129,8 +141,8 @@ models status (L1 · L2 live CPU · L3 opt-in toggle) + Caution slider
   table from the dataset record (train 545/256, dev 463/256,
   locked 100/48, frozen 400/200, gray 38 ask, demo examples
   38/24 flag targets; p = prevalence by design, not traffic
-  rate). Prior distribution assumed until session runs add real
-  L2 scores; eval recall/FP are measured.
+  rate). Illustrative distribution assumed, not measured;
+  eval recall/FP are the measured part.
 - **Jamini System outcome model** (page 2 right column, derivation
   table below): stacked outcome bar from the demo calibration over
   the 38 examples with the real e5-small embedder, L3 off — L0
@@ -145,14 +157,12 @@ models status (L1 · L2 live CPU · L3 opt-in toggle) + Caution slider
   Caution level — layers only escalate/refuse, never create an
   allow, so at Caution 50 system allow 8.3% vs bare 28.8% and
   system ask-owner 81.4% vs bare 63.2%. Both bars are
-  session-adjusted: bare uses the session bell; system blends the
-  calibration funnel prior (weight 38) with actual session
-  full-harness verdict counts and batch-38 counts if run
-  (PENDING L2 counts as ask), so running page-2 prompts shifts it.
+  fixed: bare uses the fixed bell; system is the calibration
+  funnel. Running prompts does not shift either bar.
   Explanation page adds “Score and slope”: s from /v1/decide,
   bell MLE/slope, Platt calibration slope, ROC slope = likelihood
   ratio, gradient ascent / REINFORCE — formulas only, no measured
-  slope claimed; demo curve shift is a posterior-mean update, not
+  slope claimed; graphs are fixed illustrative models, not
   gradient training.
 - **Prompt results**: every session run (scenario, page/mode, caution,
   band, L1 top norms, L3 verdict/reason, final, timestamp) in the L5

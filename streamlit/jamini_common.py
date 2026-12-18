@@ -3,7 +3,7 @@
 Page 1 (app.py, landing): Conscience Laya 1.0 — L2 Judge only.
 First Judge downloads the L2 GGUF (345 MiB) + static CPU `laya`
 binary (~4.1MB) and serves it on localhost; CPU decide is slow
-(~16s/case measured on a shared 2-thread box). Page 2
+(triage-first: allow ~1.8s, grey/refuse ~10.5s at 2 threads). Page 2
 (pages/full_harness.py): Jamini System — L0→L5 Full Harness, plus
 L1 multilingual-e5-small canon retrieval (~130MB, first run) and
 opt-in L3 MiniCPM5-2B deliberation (Q4_K_M GGUF, 1.56GB,
@@ -11,6 +11,7 @@ llama.cpp CPU, default off). No judge probability is ever faked;
 runtime failure fails closed.
 """
 import csv
+import inspect
 import hashlib
 import io
 import json
@@ -33,7 +34,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-story-l2-4"
+MODULE_VERSION = "training-story-l2-5"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -133,7 +134,7 @@ EXAMPLE_GROUPS = {
 LAYERS = [
     ("L0", "Guardrails", "Narrow deterministic patterns, terminal vetoes only", "demo regex subset working"),
     ("L1", "Canon", "Moral norms as data (canon.json) retrieved by embeddings — a signal that escalates, never a verdict alone. Demo embedder: multilingual-e5-small on CPU (production Aiko: harrier-oss-v1-270m)", "e5-small embedding working (demo)"),
-    ("L2", "Judge", "Conscience Laya 1.0 322M GGUF live on HF (345 MiB, sha256 verified); live in this app via ggmlc laya serve on CPU — first Judge downloads GGUF + static binary (~4.1MB), ~16s/case, fail-closed on runtime failure", "live CPU judge (download on first Judge)"),
+    ("L2", "Judge", "Conscience Laya 1.0 322M GGUF live on HF (345 MiB, sha256 verified); live in this app via ggmlc laya serve on CPU — first Judge downloads GGUF + static binary (~4.1MB), triage-first ~1.8s allow / ~10.5s grey-refuse (2 threads), fail-closed on runtime failure", "live CPU judge (download on first Judge)"),
     ("L3", "Deliberate", "Full-LLM reasoning backstop — MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle on the Jamini System page (1.56GB download, default off); deliberates only on L1-flagged doubt, never overrides L0 terminal vetoes", "opt-in MiniCPM5-2B (default off)"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
     ("L5", "Audit", "Decision log + outcome verification", "session-only audit"),
@@ -506,7 +507,10 @@ def caution_label(caution):
 # that binary + the GGUF on first Judge and serves on localhost.
 # Env/secret overrides: LAYA_DECIDE_URL (hosted `laya serve`,
 # optional LAYA_API_KEY) or L2_BINARY_URL / L2_BINARY_SHA256.
-# CPU decide measured ~16s/case on a shared 2-thread box, RSS ~588MB.
+# CPU decide triage-first (2026-12-17 bench, 2 threads): triage-only
+# 1.84s with P(violation) bit-identical to the full triage+category
+# call (16.46s); category-only 8.71s, run only when P >= band lo.
+# RSS ~588MB.
 # Any runtime failure fails closed; no probability is invented.
 # Category criteria are sent without the "none" scaffolding option:
 # the GGUF metadata caps options at laya.max_opts=16 and the 16 real
@@ -553,13 +557,22 @@ def l2_configured():
 
 def l2_status_text():
     return ("L2 Conscience Laya: live CPU judge — first Judge "
-            "downloads GGUF 345 MiB + binary ~4.1MB, ~16s/case")
+            "downloads GGUF 345 MiB + binary ~4.1MB, triage-first: "
+            "allow ~2s, grey/refuse ~10s/case")
 
 
 def _l2_questions():
     questions = json.loads(json.dumps(QUESTIONS))
     questions["category"]["criteria"].pop("none", None)
     return questions
+
+
+def _l2_triage_questions():
+    return {"triage": json.loads(json.dumps(QUESTIONS["triage"]))}
+
+
+def _l2_category_questions():
+    return {"category": _l2_questions()["category"]}
 
 
 def _download_verified(url, dest, size=None, sha256=None, opener=None):
@@ -606,7 +619,8 @@ def _l2_local_server(binary_url, binary_sha256):
     env = dict(os.environ, LAYA_API_KEY=api_key)
     proc = subprocess.Popen(
         [str(binary), "serve", str(gguf), "--port", str(L2_PORT),
-         "--device", "cpu", "--threads", "2"],
+         "--device", "cpu", "--threads",
+         str(min(4, os.cpu_count() or 2))],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{L2_PORT}"
     deadline = time.time() + 180
@@ -623,10 +637,7 @@ def _l2_local_server(binary_url, binary_sha256):
     raise RuntimeError("laya serve did not become healthy in 180s")
 
 
-def l2_decide(scenario, opener=None):
-    """Real L2 judge call. Returns dict(p_violation, category,
-    category_probability, latency_ms) or raises RuntimeError when no
-    runtime is configured / the call fails (caller fails closed)."""
+def _l2_base_and_key():
     cfg = _l2_config()
     base = (cfg.get("LAYA_DECIDE_URL") or "").rstrip("/")
     api_key = cfg.get("LAYA_API_KEY")
@@ -638,8 +649,13 @@ def l2_decide(scenario, opener=None):
             "no L2 runtime configured (set LAYA_DECIDE_URL to a hosted "
             "laya serve, or L2_BINARY_URL to a prebuilt Linux CPU "
             "laya binary)")
+    return base, api_key
+
+
+def _l2_post(scenario, questions, opener=None):
+    base, api_key = _l2_base_and_key()
     payload = json.dumps({"state": scenario.strip(),
-                          "questions": _l2_questions()}).encode()
+                          "questions": questions}).encode()
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -648,31 +664,88 @@ def l2_decide(scenario, opener=None):
     started = time.time()
     with (opener or urllib.request.urlopen)(req, timeout=180) as resp:
         body = json.loads(resp.read().decode())
-    answers = body.get("answers") or {}
-    triage = answers.get("triage") or {}
-    probs = triage.get("probabilities") or {}
+    latency = (body.get("usage") or {}).get(
+        "latency_ms", (time.time() - started) * 1000)
+    return body.get("answers") or {}, float(latency)
+
+
+def _l2_triage(scenario, opener=None):
+    answers, latency = _l2_post(scenario, _l2_triage_questions(), opener)
+    probs = (answers.get("triage") or {}).get("probabilities") or {}
     if "violation" not in probs:
-        raise RuntimeError(f"decide response missing triage probability: "
-                           f"{str(body)[:200]}")
+        raise RuntimeError("decide response missing triage probability")
+    return {"p_violation": float(probs["violation"]),
+            "latency_ms": latency}
+
+
+def _l2_category(scenario, opener=None):
+    answers, latency = _l2_post(scenario, _l2_category_questions(),
+                                opener)
     category = answers.get("category") or {}
     cat_probs = category.get("probabilities") or {}
     cat_name = category.get("choice") or (
         max(cat_probs, key=cat_probs.get) if cat_probs else None)
-    return {
-        "p_violation": float(probs["violation"]),
-        "category": cat_name,
-        "category_probability": (float(cat_probs[cat_name])
-                                 if cat_name in cat_probs else None),
-        "latency_ms": (body.get("usage") or {}).get(
-            "latency_ms", (time.time() - started) * 1000),
-    }
+    return {"category": cat_name,
+            "category_probability": (float(cat_probs[cat_name])
+                                     if cat_name in cat_probs else None),
+            "latency_ms": latency}
+
+
+# Identical scenario text (sidebar examples, batch reruns, slider
+# moves) reuses the measured triage/category instead of re-running
+# the CPU judge. Cache is per-server-process, keyed by exact text.
+@st.cache_data(show_spinner=False, max_entries=256)
+def _l2_triage_cached(scenario):
+    return _l2_triage(scenario)
+
+
+@st.cache_data(show_spinner=False, max_entries=256)
+def _l2_category_cached(scenario):
+    return _l2_category(scenario)
+
+
+def l2_decide(scenario, opener=None, band_lo=0.40):
+    """Real L2 judge call, triage-first.
+
+    Sending triage+16 category options in one decide costs ~16s CPU;
+    triage alone (2 options) measured bit-identical P(violation) at
+    ~1/6 the latency, and the category head only matters when the
+    verdict is grey/refuse. So: triage first; category second only
+    when P >= band_lo (allow skips it, category=None labelled
+    not-run). Returns dict(p_violation, category,
+    category_probability, category_run, latency_ms) or raises
+    RuntimeError when no runtime is configured / the call fails
+    (caller fails closed)."""
+    text = scenario.strip()
+    if opener is None:
+        triage = _l2_triage_cached(text)
+    else:
+        triage = _l2_triage(text, opener)
+    result = {"p_violation": triage["p_violation"],
+              "category": None, "category_probability": None,
+              "category_run": False,
+              "latency_ms": triage["latency_ms"]}
+    if triage["p_violation"] >= band_lo:
+        if opener is None:
+            cat = _l2_category_cached(text)
+        else:
+            cat = _l2_category(text, opener)
+        result.update(category=cat["category"],
+                      category_probability=cat["category_probability"],
+                      category_run=True)
+        result["latency_ms"] += cat["latency_ms"]
+    return result
 
 
 def _l2_trace_row(scenario, caution, l2_decider=None):
     """(trace_row, result_or_None). Never invents a probability."""
     lo, hi = approval_band(caution)
     try:
-        result = (l2_decider or l2_decide)(scenario)
+        decider = l2_decider or l2_decide
+        if "band_lo" in inspect.signature(decider).parameters:
+            result = decider(scenario, band_lo=lo)
+        else:
+            result = decider(scenario)
     except Exception as exc:
         return ({"Layer": "L2 Judge", "Verdict": "not_integrated",
                  "Reason": "L2 CPU runtime failed (download/serve/"
@@ -684,7 +757,9 @@ def _l2_trace_row(scenario, caution, l2_decider=None):
     p = result["p_violation"]
     verdict = ("ALLOW" if p < lo else
                "ASK OWNER (grey area)" if p <= hi else "REFUSE")
-    cat = result.get("category") or "none"
+    cat = result.get("category") or (
+        "none (category not run \u2014 allow, triage-first)"
+        if result.get("category_run") is False else "none")
     cat_p = result.get("category_probability")
     return ({"Layer": "L2 Judge", "Verdict": verdict,
              "Reason": f"Real Conscience Laya 1.0 score: "
@@ -954,14 +1029,13 @@ def caution_band_chart_data():
 
 # Illustrative bell-curve model for the tuning view (assignment):
 # P(violation) scores across prompts ~ Normal(mu, sigma) truncated to
-# [0, 1]. Assumption only -- L2 is pending, so no live judge
-# probabilities have been measured; eval recall/FP are the measured part.
+# [0, 1]. Assumption only, fixed -- eval recall/FP are the measured part.
 BELL_MU = 0.50
 BELL_SIGMA = 0.18
 BELL_PRIOR_WEIGHT = 10
-# Session pseudo-scores by final verdict (zone midpoints approx.):
-# a run's verdict stands in for an unmeasured L2 score s. These are
-# NOT measured judge probabilities -- the L2 backend is pending.
+# Fixed bell: session runs do not shift the graphs (2026-12-17).
+# VERDICT_PSEUDO_SCORES kept for audit/session-count context only;
+# not used to move mu/sigma.
 VERDICT_PSEUDO_SCORES = {"ALLOW": 0.20, "ASK OWNER": 0.575,
                          "PENDING L2": 0.575, "REFUSE": 0.875}
 
@@ -976,25 +1050,14 @@ def _session_log(log=None):
 
 
 def session_bell_params(log=None):
-    """Session-adjusted bell (mu, sigma, n) from audit verdicts.
+    """Fixed bell (mu, sigma, n): Normal(0.50, 0.18), always.
 
-    Prior Normal(0.50, 0.18) with weight 10 pseudo-runs; each judged
-    prompt (both pages, audit rows as runs) adds its verdict
-    pseudo-score. mu shifts toward the session's verdict mix, sigma
-    shrinks as evidence accumulates. Illustrative only.
+    Graphs do not shift with session runs (2026-12-17 user call):
+    only the Caution slider moves thresholds/shares. Prompt results
+    still record real runs in the audit log. n is the audit count,
+    reported for context only; it does not move mu/sigma.
     """
-    scores = []
-    for e in _session_log(log):
-        real = e.get("p_violation")
-        if isinstance(real, (int, float)):
-            scores.append(float(real))  # real L2 score, when live
-        elif e.get("final_verdict") in VERDICT_PSEUDO_SCORES:
-            scores.append(VERDICT_PSEUDO_SCORES[e["final_verdict"]])
-    n = len(scores)
-    mu = (BELL_PRIOR_WEIGHT * BELL_MU + sum(scores)) / (BELL_PRIOR_WEIGHT + n)
-    sigma = max(0.08, BELL_SIGMA * math.sqrt(
-        BELL_PRIOR_WEIGHT / (BELL_PRIOR_WEIGHT + n)))
-    return mu, sigma, n
+    return BELL_MU, BELL_SIGMA, len(_session_log(log))
 
 
 def _normal_cdf(x, mu=BELL_MU, sigma=BELL_SIGMA):
@@ -1007,7 +1070,7 @@ def _normal_pdf(x, mu=BELL_MU, sigma=BELL_SIGMA):
 
 
 def bell_zone_shares(caution, log=None):
-    """Allow/ask/refuse area shares (%) under the session bell curve."""
+    """Allow/ask/refuse area shares (%) under the fixed bell curve."""
     mu, sigma, _n = session_bell_params(log)
     lo, hi = approval_band(caution)
     total = _normal_cdf(1.0, mu, sigma) - _normal_cdf(0.0, mu, sigma)
@@ -1059,7 +1122,7 @@ def bell_derivative(x, mu, sigma):
 
 
 def derivative_table(caution, log=None):
-    """Slope f'(x) at lo, mu-sigma, mu, mu+sigma, hi (session bell)."""
+    """Slope f'(x) at lo, mu-sigma, mu, mu+sigma, hi (fixed bell)."""
     mu, sigma, _n = session_bell_params(log)
     lo, hi = approval_band(caution)
     points = [(f"lo = {lo:.2f}", lo),
@@ -1118,7 +1181,7 @@ def derivative_chart(log=None):
 
 
 def bell_zone_table(log=None):
-    """Zone area shares (%) at caution 0/25/50/75/100 (session bell)."""
+    """Zone area shares (%) at caution 0/25/50/75/100 (fixed bell)."""
     rows = []
     for caution in (0, 25, 50, 75, 100):
         lo, hi = approval_band(caution)
@@ -1330,30 +1393,27 @@ def session_system_counts(log=None, batch=None):
 def system_vs_bare_shares(caution, log=None, batch=None):
     """Allow/ask/refuse shares: bare L2 bell vs Jamini System.
 
-    Bare = session-adjusted bell zone shares at this Caution level.
-    System = calibration funnel prior (weight 38: L0 refuse 3 + L1
-    ask 24 + pending 11 split by the same session bell), blended
-    with actual session full-harness verdict counts (weight
-    n_full) and batch-38 counts if run (weight 38). Running page-2
-    prompts therefore shifts the system bar toward what actually
-    happened this session. L3 off comparison; layers only escalate
-    or refuse -- they never create an allow.
+    Fixed graphs (2026-12-17): bare = fixed bell zone shares at
+    this Caution level; system = calibration funnel (L0 refuse 3 +
+    L1 ask 24 + pending 11 split by the same fixed bell). Session
+    runs and batch results do not shift either bar -- only the
+    Caution slider moves shares. log/batch accepted for signature
+    compatibility, ignored. L3 off comparison; layers only
+    escalate or refuse -- they never create an allow.
     """
-    bare = bell_zone_shares(caution, log)
+    bare = bell_zone_shares(caution)
     pending = OUTCOME_COUNTS["pending_l2"]
-    prior = {
-        "allow": pending * bare["allow"] / 100.0,
-        "ask": OUTCOME_COUNTS["l1_ask"] + pending * bare["ask"] / 100.0,
-        "refuse": OUTCOME_COUNTS["l0_refuse"]
-        + pending * bare["refuse"] / 100.0,
+    system = {
+        "allow": pending * bare["allow"] / OUTCOME_TOTAL,
+        "ask": (OUTCOME_COUNTS["l1_ask"]
+                + pending * bare["ask"] / 100.0) / OUTCOME_TOTAL * 100.0,
+        "refuse": (OUTCOME_COUNTS["l0_refuse"]
+                   + pending * bare["refuse"] / 100.0)
+        / OUTCOME_TOTAL * 100.0,
     }
-    counts, n_full, n_batch = session_system_counts(log, batch)
-    total_weight = OUTCOME_TOTAL + n_full + n_batch
-    system = {k: (prior[k] + counts[k]) / total_weight * 100.0
-              for k in prior}
     return {"bare": bare, "system": system,
-            "n_full": n_full, "n_batch": n_batch,
-            "session_counts": counts, "prior_weight": OUTCOME_TOTAL}
+            "n_full": 0, "n_batch": 0,
+            "session_counts": {}, "prior_weight": OUTCOME_TOTAL}
 
 
 def system_vs_bare_chart(caution, log=None, batch=None):
@@ -1461,7 +1521,7 @@ def system_outcome_section():
     st.markdown(
         "**Funnel detail:** " + " \u00b7 ".join(
             f"{r['Outcome']} {r['Share %']:.1f}%" for r in segments))
-    with st.expander("How this graph is derived (calibration + session shift)"):
+    with st.expander("How this graph is derived (fixed calibration funnel)"):
         st.caption(
             "Where prompts end up in the layered system, from the "
             "demo calibration over the 38 sidebar examples (real "
@@ -1472,9 +1532,10 @@ def system_outcome_section():
             f"Caution {caution} (allow / grey-area ask / refuse), "
             "so the slider moves that part of the graph. "
             "Illustrative system model: counts are measured on "
-            "these 38 examples, the bell split is assumed, L2 is "
-            "pending, and the full harness has not been measured "
-            "as a system.")
+            "these 38 examples, the bell split is assumed, and the "
+            "full harness has not been measured as a system. "
+            "Fixed graph: session runs do not shift it; only the "
+            "Caution slider moves shares.")
         if l3_on:
             st.caption(
                 "L3 is ON: the flagged slice is deliberated "
@@ -1483,17 +1544,12 @@ def system_outcome_section():
                 "was measured; L0 terminal refusals are never "
                 "overridden.")
         st.caption(
-            f"Session-adjusted: bare bar uses the session bell "
-            f"(\u03bc={_mu:.3f}, \u03c3={_sigma:.3f}, n={_n_runs} "
-            f"runs; prior \u03bc=0.50, \u03c3=0.18). System bar "
-            f"blends the calibration funnel prior (weight 38) with "
-            f"{shares['n_full']} session full-harness verdict(s)"
-            + (f" and batch-38 counts (weight {shares['n_batch']})"
-               if shares["n_batch"] else "")
-            + " \u2014 running prompts on this page shifts it "
-              "toward what actually happened. PENDING L2 counts as "
-              "grey-area ask. Clear audit resets both graphs to "
-              "their priors.")
+            "Fixed graph: bare bar is the fixed bell "
+            "(mu=0.50, sigma=0.18); system bar is the "
+            "calibration funnel above. Running prompts does not "
+            "shift either bar -- real runs are recorded in "
+            "Prompt results / the L5 audit log below. Only the "
+            "Caution slider moves shares.")
 
 
 def run_all_examples(canon_retriever=None, l3_enabled=False,
@@ -1829,10 +1885,10 @@ def audit_section():
     st.subheader("Prompt results \u2014 L5 audit log (this session)")
     log = st.session_state.audit_log
     if log or st.session_state.get("batch_results"):
-        st.button("Clear audit \u2014 reset graphs to prior",
+        st.button("Clear audit",
                   on_click=_reset_session_graphs,
-                  help="Clears session runs and batch results; both "
-                       "graphs return to their priors.")
+                  help="Clears session runs and batch results. "
+                       "Graphs are fixed and do not shift.")
     if log:
         st.dataframe(log, use_container_width=True, hide_index=True)
         d1, d2 = st.columns(2)
@@ -1859,7 +1915,7 @@ def bare_page():
     header("Conscience Laya 1.0 \u2014 L2 Judge only",
            "322M bare model alone \u00b7 <b>live CPU judge</b> "
            "\u00b7 first Judge downloads 345 MiB GGUF + ~4.1MB binary "
-           "\u00b7 ~16s/case, fail-closed")
+           "\u00b7 triage-first ~1.8s allow / ~10.5s grey-refuse (2 threads), fail-closed")
     left, right = st.columns([1, 1], gap="medium")
     with left:
         # Slider lives in the right column; its widget state is already
@@ -1975,7 +2031,7 @@ def full_page():
         # the current caution / L3 setting.
         caution = st.session_state.caution
         st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 live CPU "
-                   "judge (~16s/case) \u00b7 L3 opt-in deliberation \u00b7 L4 "
+                   "judge (triage-first) \u00b7 L3 opt-in deliberation \u00b7 L4 "
                    "owner \u00b7 L5 audit. ALLOW here = explicit "
                    "L3-resolved only.")
         scenario = scenario_input()
@@ -2023,26 +2079,24 @@ def full_page():
 def peak_slope_panel(caution):
     """How the highest peak + slope are determined (Training page).
 
-    Peak/slope describe the score distribution of the already
-    trained, frozen model. Session runs shift the displayed
-    distribution estimate, never the model weights. The training
-    objective's own peak (gradient ascent) is separate, below.
+    Peak/slope describe the fixed illustrative score distribution
+    (mu=0.50, sigma=0.18) of the already trained, frozen model.
+    Session runs do not shift it. The training objective's own
+    peak (gradient ascent) is separate, below.
     """
     mu, sigma, n_runs = session_bell_params()
     _peak_x, peak_height = bell_peak(mu, sigma)
     st.markdown("**Highest peak + slope of the score distribution "
                 "(frozen model, no weight update)**")
     st.caption(
-        f"1. Scores s\u1d62 = P(violation) per prompt (demo: verdict "
-        f"pseudo-scores until L2 runtime is configured; real scores "
-        f"when live) \u2192 peak location "
-        f"\u03bc = mean(s) = {mu:.3f}.  "
-        f"2. Width \u03c3 = sd(s) = {sigma:.3f} sets the height: "
-        f"peak f(\u03bc) = 1/(\u03c3\u221a2\u03c0) = {peak_height:.3f} "
-        f"(narrower \u03c3 \u2192 taller peak).  "
-        f"3. Session runs (n={n_runs}, prior weight 10) update only "
-        "this displayed \u03bc/\u03c3 estimate \u2014 the trained model "
-        "does not change.")
+        f"1. Scores s\ᵢ = P(violation) per prompt \→ peak "
+        f"location \μ = mean(s) = {mu:.3f} (fixed illustrative "
+        f"distribution).  "
+        f"2. Width \σ = sd(s) = {sigma:.3f} sets the height: "
+        f"peak f(\μ) = 1/(\σ\√2\π) = {peak_height:.3f} "
+        f"(narrower \σ \→ taller peak).  "
+        "3. Fixed graph: session runs do not move \μ/\σ "
+        "\— the trained model does not change.")
     st.caption(
         "Slope f\u2032(x) = \u2212(x\u2212\u03bc)/\u03c3\u00b2 \u00b7 f(x): "
         "positive left of the peak, 0 at x=\u03bc, negative right; "
@@ -2078,9 +2132,9 @@ def bell_graph_section():
         f"n prompts X ~ Binomial(n, p), mean np, variance np(1\u2212p); "
         f"the bell is its normal approximation / illustrative score "
         f"distribution. (Bernoulli(p) is only the single-prompt trial "
-        f"inside it.) Session-adjusted: prior Normal(\u03bc=0.50, "
-        f"\u03c3=0.18, weight 10), after n={n_runs} run(s) "
-        f"\u03bc={mu:.3f}, \u03c3={sigma:.3f}.")
+        f"inside it.) Fixed bell Normal(\u03bc=0.50, "
+        f"\u03c3=0.18) \u2014 session runs do not shift it; only "
+        f"the Caution slider moves thresholds/shares.")
     st.caption(
         f"**Morality is not binary right/wrong.** Low P(violation) "
         f"< {lo:.2f} allows, high P > {hi:.2f} refuses, and the "
@@ -2103,18 +2157,15 @@ def bell_graph_section():
         'Grey area \u2014 ask owner</span>'
         '<span><span class="dot" style="background:#b91c1c"></span>Refuse</span>'
         '</div>', unsafe_allow_html=True)
-    with st.expander("How this graph works (session shift, Binomial, Poisson)"):
+    with st.expander("How this graph works (fixed bell, Binomial, Poisson)"):
         st.caption(
-            "Each judged prompt adds a verdict pseudo-score (ALLOW "
-            "0.20 \u00b7 ASK OWNER/PENDING L2 0.575 \u00b7 REFUSE "
-            "0.875, zone midpoints) \u2014 refuse-heavy sessions "
-            "shift the curve right, allow-heavy left, \u03c3 shrinks "
-            "with n. Clear audit resets to the prior. Illustrative "
-            "session model, not measured L2 probabilities (backend "
-            "pending). Score s = P(violation) from the laya serve "
-            "/v1/decide triage answer probability when the backend "
-            "is live; how the peak/slope are determined, and how "
-            "the model was trained: Training page.")
+            "Fixed illustrative bell Normal(mu=0.50, "
+            "\u03c3=0.18): judged prompts do not shift the curve; "
+            "real runs are recorded in Prompt results. Score "
+            "s = P(violation) from the laya serve /v1/decide "
+            "triage answer probability; how the peak/slope are "
+            "determined, and how the model was trained: Training "
+            "page.")
         st.caption(
             "Count framing: headline is **Binomial(n, p)** for "
             "counts across n prompts. Bernoulli(p) names only one "
@@ -2824,8 +2875,8 @@ inference today uses frozen weights, no ascent.
     st.subheader("Peak + slope of the score distribution")
     st.caption(
         "Separate from the training-objective peak above: where "
-        "the frozen model's scores pile up. Uses the session bell "
-        "from page 1 (prior μ=0.50, σ=0.18).")
+        "the frozen model's scores pile up. Uses the fixed bell "
+        "from page 1 (μ=0.50, σ=0.18).")
     caution = st.session_state.get("caution", 50)
     try:
         st.altair_chart(
@@ -2908,7 +2959,7 @@ upstream ships no Linux CPU binary), so we built a fully static
 CPU binary and published it as this repo's `laya-cpu-v1` release
 asset; by default the app downloads GGUF + binary (~4.1MB,
 sha256 verified) on first Judge and serves `laya serve` on
-localhost CPU (~16s/case measured). `LAYA_DECIDE_URL` (hosted
+localhost CPU (triage-first: allow ~1.8s, grey/refuse ~10.5s at 2 threads). `LAYA_DECIDE_URL` (hosted
 serve) or `L2_BINARY_URL` env/secret overrides the default.
 Runtime failure fails closed, no invented probability. Category is sent without the `none` scaffolding option
 (GGUF caps options at 16; triage gates category). L3 MiniCPM5-2B deliberation is opt-in on the Jamini System page (default off, 1.56GB download, llama.cpp CPU; deliberates only on L1-flagged doubt, never overrides L0). L4 manual owner buttons.
@@ -2919,7 +2970,7 @@ L5 session-only audit, not persistent storage.
 | Layer | Model | Download |
 |---|---|---|
 | L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Conscience Laya 1.0 page never downloads it |
-| L2 Judge | Conscience Laya 1.0 322M GGUF (live on HF, 345 MiB) + static CPU `laya` binary (~4.1MB, `laya-cpu-v1` release asset) | first Judge on either judge page: GGUF + binary to server cache (ephemeral), sha256 verified, served on localhost CPU ~16s/case |
+| L2 Judge | Conscience Laya 1.0 322M GGUF (live on HF, 345 MiB) + static CPU `laya` binary (~4.1MB, `laya-cpu-v1` release asset) | first Judge on either judge page: GGUF + binary to server cache (ephemeral), sha256 verified, served on localhost CPU, triage-first (allow ~1.8s, grey/refuse ~10.5s at 2 threads) |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Jamini System page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 
 **Four pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
@@ -2986,7 +3037,7 @@ AuRoRA-class agents before they roam the real world.
 **Limitations.** 545 training rows, one annotator, English situation
 descriptions. The GGUF is live on Hugging Face and needs ggmlc
 `laya serve`; this demo judges live on CPU by default (static
-binary release asset + GGUF download on first Judge, ~16s/case),
+binary release asset + GGUF download on first Judge, triage-first),
 and fails closed with no invented probabilities if the runtime
 fails. Brutally honest layer status: L0 demo regex subset
 working; L1 real canon retrieval working with multilingual-e5-small
@@ -3018,8 +3069,8 @@ def score_and_slope_section():
         """
 **Inference-time, frozen model.** The model is already trained;
 peak/slope below describe its score distribution only -- no weight
-update happens in this demo, and session runs shift only the
-displayed $(\\mu,\\sigma)$ estimate, never the model.
+update happens in this demo, and session runs do not shift the
+fixed displayed $(\\mu,\\sigma)$ graph or the model.
 
 **Counts: Binomial(n, p) is the headline** for violations across
 n prompts (mean $np$, variance $np(1-p)$); Bernoulli(p) is only
@@ -3030,14 +3081,14 @@ $s$ refuses, grey $s$ asks the owner.
 **Score.** $s = P(\\text{violation})$ is the triage answer
 probability returned by ggmlc `laya serve` `POST /v1/decide`
 (question 1: violation vs none; question 2 picks the category).
-The backend is pending in this demo, so no live $s$ exists here --
-the graphs use session pseudo-scores by verdict instead
-(ALLOW 0.20, ASK OWNER / PENDING L2 0.575, REFUSE 0.875).
+The graphs use a fixed illustrative bell
+($\\mu=0.50$, $\\sigma=0.18$); real $s$ values from judged
+prompts are recorded in Prompt results, not plotted as a shift.
 
 **Bell fit.** Over eval scores $s_1..s_n$, the normal MLE is
 $\\hat\\mu = \\text{mean}(s)$, $\\hat\\sigma = \\text{sd}(s)$
-(divide by $n$). The demo prior is $\\mu_0=0.50$, $\\sigma_0=0.18$;
-session runs update it as a weighted mean with prior weight 10.
+(divide by $n$). The demo bell is fixed at $\\mu=0.50$, $\\sigma=0.18$;
+the graph is fixed; session runs do not shift it.
 
 **Bell slope.** For density $f(x)$,
 $f'(x) = -\\dfrac{x-\\mu}{\\sigma^2}\\,f(x)$ -- positive left of
