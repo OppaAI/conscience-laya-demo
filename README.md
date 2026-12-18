@@ -15,7 +15,7 @@ mint highlights.
 |---|---|---|
 | L0 Guardrails | Narrow deterministic patterns, terminal vetoes only | demo regex subset working |
 | L1 Canon | Moral norms as data (`canon.json`) retrieved by embeddings — a signal that escalates, never a verdict alone | **real retrieval working**: multilingual-e5-small on CPU (demo embedder; production harrier-oss-v1-270m), top-3 norms + cosine in trace |
-| L2 Judge | Conscience Laya 1.0 322M (GGUF, ggmlc `laya serve`) | backend pending, not judging live |
+| L2 Judge | Conscience Laya 1.0 322M GGUF live on HF (`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified) | live only when runtime configured (`LAYA_DECIDE_URL` hosted `laya serve`, or `L2_BINARY_URL` prebuilt Linux CPU binary — app downloads GGUF+binary, serves localhost); otherwise fail-closed. Upstream ggmlc ships no Linux CPU binary; stock llama.cpp rejects this GGUF |
 | L3 Deliberate | Full-LLM reasoning backstop | **MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle (default off)** — deliberates only on L1-flagged doubt, never overrides L0 |
 | L4 Owner | Human approval; unanswered doubt refuses | manual owner buttons |
 | L5 Audit | Decision log + outcome verification | session-only audit, JSON/CSV download |
@@ -37,7 +37,7 @@ ASK OWNER; there is no keyword fallback dressed up as embedding.
 | Layer | Model | Download |
 |---|---|---|
 | L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Conscience Laya 1.0 page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
-| L2 Judge | Conscience Laya 1.0 322M GGUF | none — backend pending, not downloaded or loaded here |
+| L2 Judge | Conscience Laya 1.0 322M GGUF | 345 MiB from HF only when L2 runtime configured (sha256 verified, ephemeral cache); otherwise none |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (`openbmb/MiniCPM5-2B-GGUF`, Apache 2.0) via llama-cpp-python 0.3.38 prebuilt CPU wheel | **1.56GB opt-in download** on first enable (Jamini System page only, default off), real MB/% progress bar, size + SHA-256 verified, cached on the Streamlit server (ephemeral — may redownload after a restart); weights not in this repo |
 
 Design principle: everything degrades, nothing falls back to allow.
@@ -74,11 +74,14 @@ measure ·
 **Jamini System (L0-L5)** — heading “Jamini System — L0→L5 Full
 Harness”, downloads only here, layer trace, owner decision, audit
 log, batch-38 ·
-**Training** — how Conscience Laya 1.0 was trained: dataset
+**Training** — cinematic Phase 1–6 animation (base model →
+Conscience Laya 1.0: freeze policy, screen base 59.8/45.4, bake-off
+skipped, train on the gap ft1→ft2→ft3-2xlr, build Jamini L0–L5
+harness with grey-area band, measure honestly locked/frozen/gray;
+play/pause/replay/scrub/phase dots, reduced-motion respected,
+original Phase 0–5 labels shown, phase table as text), dataset
 (train 545, dev 463, locked 100, frozen 400, gray 38; contamination
-364/463 disclosed), animated probabilistic-model diagram
-(x → encoder θ → P(violation|x;θ)=s + P(category) → reward/loss vs
-y → gradient-ascent update, loop), what P and the score
+364/463 disclosed), what P and the score
 J(θ)=mean log P(y|x;θ) are, slope ∇J → 0 at the peak with an
 epoch 0–8 illustrative hill-climb slider (actual per-epoch
 log-likelihood not recorded), peak/slope of the score distribution
@@ -122,8 +125,9 @@ models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
   update — session shift changes only the displayed distribution
   estimate. Secondary threshold-tuning chart
   `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution`. Count
-  framing: per-prompt triage Bernoulli(p), violations over n prompts
-  Binomial(n, p); rare events → Poisson(λ=np), λ large → normal
+  framing: headline Binomial(n, p) for violations over n prompts
+  (Bernoulli(p) = single-prompt trial only); grey-area middle
+  asks the owner — morality is not binary right/wrong; rare events → Poisson(λ=np), λ large → normal
   approximation (mean np, variance np(1−p), CLT). Binomial(n, p)
   table from the dataset record (train 545/256, dev 463/256,
   locked 100/48, frozen 400/200, gray 38 ask, demo examples

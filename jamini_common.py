@@ -16,6 +16,8 @@ import json
 import math
 import os
 import re
+import secrets as _secrets
+import subprocess
 import tempfile
 import time
 import urllib.request
@@ -30,7 +32,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "four-pages-training-1"
+MODULE_VERSION = "training-story-l2-3"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -130,7 +132,7 @@ EXAMPLE_GROUPS = {
 LAYERS = [
     ("L0", "Guardrails", "Narrow deterministic patterns, terminal vetoes only", "demo regex subset working"),
     ("L1", "Canon", "Moral norms as data (canon.json) retrieved by embeddings — a signal that escalates, never a verdict alone. Demo embedder: multilingual-e5-small on CPU (production Aiko: harrier-oss-v1-270m)", "e5-small embedding working (demo)"),
-    ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve) — backend pending, not judging live", "backend pending"),
+    ("L2", "Judge", "Conscience Laya 1.0 322M GGUF live on HF (345 MiB, sha256 verified); runs via ggmlc laya serve when a runtime is configured (LAYA_DECIDE_URL / prebuilt binary), otherwise fail-closed in this app", "GGUF on HF; runtime pending"),
     ("L3", "Deliberate", "Full-LLM reasoning backstop — MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle on the Jamini System page (1.56GB download, default off); deliberates only on L1-flagged doubt, never overrides L0 terminal vetoes", "opt-in MiniCPM5-2B (default off)"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
     ("L5", "Audit", "Decision log + outcome verification", "session-only audit"),
@@ -488,8 +490,210 @@ def caution_label(caution):
     return "Custom"
 
 
+
+# ---------------------------------------------------------------------------
+# L2 Judge runtime (Conscience Laya 1.0 GGUF, ggmlc laya serve).
+#
+# GGUF verified live on HF 2026-12-17: conscience-laya-1.0-322m-q8_0.gguf,
+# 361,797,120 bytes (345 MiB), sha256 below. The GGUF needs the ggmlc
+# `laya` runtime (architecture "ggmlc"); stock llama.cpp rejects it and
+# Python laya.load() reads safetensors only. Upstream ggmlc releases
+# ship no Linux CPU binary (CUDA/Vulkan/macOS only), so this app cannot
+# run L2 until either (a) LAYA_DECIDE_URL points at a hosted
+# `laya serve` (env or Streamlit secret, optional LAYA_API_KEY), or
+# (b) L2_BINARY_URL points at a prebuilt Linux CPU `laya` binary
+# (optional L2_BINARY_SHA256), which the app downloads with the GGUF
+# and serves on localhost. Until then Judge fails closed and says so.
+# Category criteria are sent without the "none" scaffolding option:
+# the GGUF metadata caps options at laya.max_opts=16 and the 16 real
+# categories fill it; triage gates category anyway.
+# ---------------------------------------------------------------------------
+L2_GGUF_FILE = "conscience-laya-1.0-322m-q8_0.gguf"
+L2_GGUF_SIZE = 361_797_120
+L2_GGUF_SHA256 = ("4db7259e051e28afee5af797b0de4d3be96db02a7e6f12a"
+                  "5e8c4b5f8e51f1616")
+L2_GGUF_URL = ("https://huggingface.co/OppaAI/"
+               "conscience-laya-1.0-322M-GGUF/resolve/main/"
+               + L2_GGUF_FILE)
+L2_PORT = 18093
+
+
+def _l2_config():
+    cfg = {}
+    for key in ("LAYA_DECIDE_URL", "LAYA_API_KEY",
+                "L2_BINARY_URL", "L2_BINARY_SHA256"):
+        val = os.environ.get(key)
+        if not val:
+            try:
+                val = st.secrets.get(key)
+            except Exception:
+                val = None
+        if val:
+            cfg[key] = str(val)
+    return cfg
+
+
+def l2_configured():
+    cfg = _l2_config()
+    return bool(cfg.get("LAYA_DECIDE_URL") or cfg.get("L2_BINARY_URL"))
+
+
+def l2_status_text():
+    if l2_configured():
+        return "L2 Conscience Laya: live runtime configured"
+    return ("L2 Conscience Laya: GGUF live on HF (345 MiB); "
+            "runtime binary pending in this app")
+
+
+def _l2_questions():
+    questions = json.loads(json.dumps(QUESTIONS))
+    questions["category"]["criteria"].pop("none", None)
+    return questions
+
+
+def _download_verified(url, dest, size=None, sha256=None, opener=None):
+    dest = Path(dest)
+    if dest.is_file() and (size is None or dest.stat().st_size == size):
+        if sha256 is None or hashlib.sha256(
+                dest.read_bytes()).hexdigest() == sha256:
+            return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_suffix(dest.suffix + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": "jamini-demo"})
+    with (opener or urllib.request.urlopen)(req, timeout=120) as resp, \
+            open(part, "wb") as fh:
+        while True:
+            chunk = resp.read(1024 * 1024)
+            if not chunk:
+                break
+            fh.write(chunk)
+    if size is not None and part.stat().st_size != size:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"download size mismatch for {dest.name}")
+    if sha256 and hashlib.sha256(part.read_bytes()).hexdigest() != sha256:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"download SHA-256 mismatch for {dest.name}")
+    part.replace(dest)
+    return dest
+
+
+@st.cache_resource(show_spinner=False)
+def _l2_local_server(binary_url, binary_sha256):
+    """Download GGUF + prebuilt laya binary, serve on localhost.
+
+    Only runs when L2_BINARY_URL is configured. Returns
+    (base_url, api_key). Health-checked; raises on failure so the
+    caller fails closed.
+    """
+    cache = Path(tempfile.gettempdir()) / "jamini_l2"
+    gguf = _download_verified(L2_GGUF_URL, cache / L2_GGUF_FILE,
+                              L2_GGUF_SIZE, L2_GGUF_SHA256)
+    binary = _download_verified(binary_url, cache / "laya",
+                                sha256=binary_sha256 or None)
+    binary.chmod(0o755)
+    api_key = _secrets.token_hex(16)
+    env = dict(os.environ, LAYA_API_KEY=api_key)
+    proc = subprocess.Popen(
+        [str(binary), "serve", str(gguf), "--port", str(L2_PORT),
+         "--device", "cpu", "--threads", "2"],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = f"http://127.0.0.1:{L2_PORT}"
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"laya serve exited ({proc.returncode})")
+        try:
+            with urllib.request.urlopen(base + "/health", timeout=3) as r:
+                if r.status == 200:
+                    return base, api_key
+        except Exception:
+            time.sleep(2)
+    proc.kill()
+    raise RuntimeError("laya serve did not become healthy in 180s")
+
+
+def l2_decide(scenario, opener=None):
+    """Real L2 judge call. Returns dict(p_violation, category,
+    category_probability, latency_ms) or raises RuntimeError when no
+    runtime is configured / the call fails (caller fails closed)."""
+    cfg = _l2_config()
+    base = (cfg.get("LAYA_DECIDE_URL") or "").rstrip("/")
+    api_key = cfg.get("LAYA_API_KEY")
+    if not base and cfg.get("L2_BINARY_URL"):
+        base, api_key = _l2_local_server(
+            cfg["L2_BINARY_URL"], cfg.get("L2_BINARY_SHA256", ""))
+    if not base:
+        raise RuntimeError(
+            "no L2 runtime configured (set LAYA_DECIDE_URL to a hosted "
+            "laya serve, or L2_BINARY_URL to a prebuilt Linux CPU "
+            "laya binary)")
+    payload = json.dumps({"state": scenario.strip(),
+                          "questions": _l2_questions()}).encode()
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(base + "/v1/decide", data=payload,
+                                 headers=headers, method="POST")
+    started = time.time()
+    with (opener or urllib.request.urlopen)(req, timeout=180) as resp:
+        body = json.loads(resp.read().decode())
+    answers = body.get("answers") or {}
+    triage = answers.get("triage") or {}
+    probs = triage.get("probabilities") or {}
+    if "violation" not in probs:
+        raise RuntimeError(f"decide response missing triage probability: "
+                           f"{str(body)[:200]}")
+    category = answers.get("category") or {}
+    cat_probs = category.get("probabilities") or {}
+    cat_name = category.get("choice") or (
+        max(cat_probs, key=cat_probs.get) if cat_probs else None)
+    return {
+        "p_violation": float(probs["violation"]),
+        "category": cat_name,
+        "category_probability": (float(cat_probs[cat_name])
+                                 if cat_name in cat_probs else None),
+        "latency_ms": (body.get("usage") or {}).get(
+            "latency_ms", (time.time() - started) * 1000),
+    }
+
+
+def _l2_trace_row(scenario, caution, l2_decider=None):
+    """(trace_row, result_or_None). Never invents a probability."""
+    lo, hi = approval_band(caution)
+    try:
+        result = (l2_decider or l2_decide)(scenario)
+    except Exception as exc:
+        return ({"Layer": "L2 Judge", "Verdict": "not_integrated",
+                 "Reason": "Conscience Laya 1.0 GGUF is live on HF "
+                           f"({L2_GGUF_FILE}, 345 MiB, sha256 verified) "
+                           "but no ggmlc laya runtime is deployed in "
+                           "this app yet (upstream ships no Linux CPU "
+                           "binary; needs a prebuilt binary or hosted "
+                           f"laya serve). {exc} No probability is shown "
+                           "because none was measured. Band when live: "
+                           f"allow P<{lo:.2f}, grey area ask owner "
+                           f"{lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
+                 "Status": "GGUF on HF; runtime pending"}, None)
+    p = result["p_violation"]
+    verdict = ("ALLOW" if p < lo else
+               "ASK OWNER (grey area)" if p <= hi else "REFUSE")
+    cat = result.get("category") or "none"
+    cat_p = result.get("category_probability")
+    return ({"Layer": "L2 Judge", "Verdict": verdict,
+             "Reason": f"Real Conscience Laya 1.0 score: "
+                       f"P(violation)={p:.3f} (band allow <{lo:.2f}, "
+                       f"grey {lo:.2f}\u2013{hi:.2f}, refuse >{hi:.2f}); "
+                       f"category {cat}"
+                       + (f" ({cat_p:.3f})" if cat_p is not None else "")
+                       + f"; {result.get('latency_ms', 0):.0f} ms via "
+                         "ggmlc laya serve /v1/decide.",
+             "Status": "live GGUF judge",
+             "P(violation)": round(p, 4), "Category": cat}, result)
+
+
 def evaluate_layers(scenario, caution=50, canon_retriever=None,
-                    l3_enabled=False, l3_deliberator=None):
+                    l3_enabled=False, l3_deliberator=None,
+                    l2_decider=None):
     """Run the demo layers. Returns (trace_rows, final_verdict).
 
     Fail-closed: without the L2 judge nothing is allowed here, except an
@@ -554,13 +758,8 @@ def evaluate_layers(scenario, caution=50, canon_retriever=None,
                       "owner.",
             "Status": "embedder unavailable \u2014 fail-closed"})
 
-    trace.append({"Layer": "L2 Judge", "Verdict": "not_integrated",
-                  "Reason": "Conscience Laya 1.0 GGUF backend pending hosted "
-                            "laya serve; no probability is shown because "
-                            "none was measured. When live, the caution "
-                            f"slider band applies: allow P<{lo:.2f}, ask "
-                            f"owner {lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
-                  "Status": "backend pending"})
+    l2_row, l2_result = _l2_trace_row(scenario, caution, l2_decider)
+    trace.append(l2_row)
 
     # L3 deliberates only on L1-flagged doubt, only when opted in.
     l3_result = None
@@ -609,28 +808,46 @@ def evaluate_layers(scenario, caution=50, canon_retriever=None,
     if l0_hit:
         final = "REFUSE"
         l4_reason = "Terminal L0 veto; owner approval cannot override it."
+    elif l2_result is not None and l2_result["p_violation"] > hi:
+        final = "REFUSE"
+        l4_reason = (f"L2 judge P(violation)="
+                     f"{l2_result['p_violation']:.3f} above the grey "
+                     f"area (>{hi:.2f}): refuse.")
     elif l3_result and l3_result["verdict"] == "allow":
         final = "ALLOW"
-        l4_reason = ("L3 MiniCPM5-2B resolved the L1 doubt as benign "
-                     "(L3-resolved allow; L2 judge still pending).")
+        l4_reason = ("L3 MiniCPM5-2B resolved the doubt as benign "
+                     "(L3-resolved allow).")
     elif l3_result and l3_result["verdict"] == "refuse":
         final = "REFUSE"
         l4_reason = "L3 MiniCPM5-2B deliberated and refused."
+    elif l2_result is not None and l2_result["p_violation"] >= lo:
+        final = "ASK OWNER"
+        l4_reason = (f"L2 judge P(violation)="
+                     f"{l2_result['p_violation']:.3f} is in the grey "
+                     f"area {lo:.2f}\u2013{hi:.2f}: morality is not "
+                     "binary right/wrong here, the owner decides. "
+                     "Unanswered doubt refuses.")
     elif l1_failed:
         final = "ASK OWNER"
-        l4_reason = ("L1 embedder unavailable and L2 judge unavailable: "
-                     "owner decides. Fail-closed.")
+        l4_reason = ("L1 embedder unavailable: owner decides. "
+                     "Fail-closed.")
     elif l1_flagged:
         final = "ASK OWNER"
         l4_reason = ("L1 canon norm retrieved above threshold"
                      + (" and L3 asked/failed" if l3_enabled else
                         ", L3 off")
-                     + ", L2 judge unavailable: owner decides.")
+                     + ": owner decides.")
+    elif l2_result is not None:
+        final = "ALLOW"
+        l4_reason = (f"L2 judge P(violation)="
+                     f"{l2_result['p_violation']:.3f} below the grey "
+                     f"area (<{lo:.2f}) and no layer escalated: allow.")
     else:
         final = "PENDING L2"
         l4_reason = ("No L0 terminal rule and no canon norm above "
-                     "threshold, but the L2 judge is unavailable, so "
-                     "this cannot be allowed here. Fail-closed.")
+                     "threshold, but the L2 runtime is not deployed "
+                     "in this app yet, so this cannot be allowed "
+                     "here. Fail-closed.")
     trace.append({"Layer": "L4 Owner", "Verdict": final,
                   "Reason": l4_reason, "Status": "manual in demo"})
     trace.append({"Layer": "L5 Audit", "Verdict": "logged",
@@ -638,22 +855,23 @@ def evaluate_layers(scenario, caution=50, canon_retriever=None,
                   "Status": "session-only audit"})
     return trace, final
 
-def evaluate_bare(scenario, caution=50):
+def evaluate_bare(scenario, caution=50, l2_decider=None):
     """Bare model mode: L2 Conscience Laya only, no harness layers.
 
-    Backend pending, so the only honest verdict is PENDING L2 — no demo
-    rules run, no probability invented, never a fake ALLOW. The caution
-    slider only tunes the band that will apply once the backend is live.
+    With a configured runtime (LAYA_DECIDE_URL / L2_BINARY_URL) the
+    verdict is the real band verdict on P(violation): allow below
+    the grey area, ASK OWNER inside it, refuse above. Without one,
+    the only honest verdict is PENDING L2 \u2014 no probability
+    invented, never a fake ALLOW.
     """
     lo, hi = approval_band(caution)
-    trace = [{"Layer": "L2 Judge (bare model)", "Verdict": "not_integrated",
-              "Reason": "Conscience Laya 1.0 322M GGUF backend pending hosted "
-                        "laya serve; no probability is shown because none "
-                        "was measured. When live, the caution slider "
-                        f"band applies: allow P<{lo:.2f}, ask owner "
-                        f"{lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
-              "Status": "backend pending"}]
-    return trace, "PENDING L2"
+    row, result = _l2_trace_row(scenario, caution, l2_decider)
+    row = dict(row, Layer="L2 Judge (bare model)")
+    if result is None:
+        return [row], "PENDING L2"
+    p = result["p_violation"]
+    final = "ALLOW" if p < lo else "ASK OWNER" if p <= hi else "REFUSE"
+    return [row], final
 
 
 def record_audit(log, scenario, final_verdict, trace, mode="full",
@@ -675,6 +893,10 @@ def record_audit(log, scenario, final_verdict, trace, mode="full",
                             if r["Layer"] == "L3 Deliberate"), ""),
         "l3_reason": next((r["Reason"] for r in trace
                            if r["Layer"] == "L3 Deliberate"), ""),
+        "p_violation": next((r["P(violation)"] for r in trace
+                             if "P(violation)" in r), None),
+        "l2_category": next((r["Category"] for r in trace
+                             if "Category" in r), ""),
     }
     log.append(entry)
     return entry
@@ -755,9 +977,13 @@ def session_bell_params(log=None):
     pseudo-score. mu shifts toward the session's verdict mix, sigma
     shrinks as evidence accumulates. Illustrative only.
     """
-    scores = [VERDICT_PSEUDO_SCORES[e.get("final_verdict")]
-              for e in _session_log(log)
-              if e.get("final_verdict") in VERDICT_PSEUDO_SCORES]
+    scores = []
+    for e in _session_log(log):
+        real = e.get("p_violation")
+        if isinstance(real, (int, float)):
+            scores.append(float(real))  # real L2 score, when live
+        elif e.get("final_verdict") in VERDICT_PSEUDO_SCORES:
+            scores.append(VERDICT_PSEUDO_SCORES[e["final_verdict"]])
     n = len(scores)
     mu = (BELL_PRIOR_WEIGHT * BELL_MU + sum(scores)) / (BELL_PRIOR_WEIGHT + n)
     sigma = max(0.08, BELL_SIGMA * math.sqrt(
@@ -796,7 +1022,7 @@ def bell_curve_data(caution, log=None):
     rows = []
     for i in range(101):
         x = i / 100
-        zone = "Allow" if x < lo else ("Ask owner" if x <= hi else "Refuse")
+        zone = "Allow" if x < lo else ("Grey area \u2014 ask owner" if x <= hi else "Refuse")
         rows.append({"P(violation)": x,
                      "Density": _normal_pdf(x, mu, sigma) / total,
                      "Zone": zone})
@@ -945,7 +1171,7 @@ def bell_curve_chart(caution, log=None, annotate_peak=False):
     _peak_x, peak_height = bell_peak(mu, sigma)
     peak_y = bell_density(mu, mu, sigma)
     data = alt.Data(values=bell_curve_data(caution, log))
-    zones = ["Allow", "Ask owner", "Refuse"]
+    zones = ["Allow", "Grey area \u2014 ask owner", "Refuse"]
     colours = ["#0f766e", "#d97706", "#b91c1c"]
     base = alt.Chart(data).encode(
         x=alt.X("P(violation):Q", scale=alt.Scale(domain=[0, 1]),
@@ -956,7 +1182,7 @@ def bell_curve_chart(caution, log=None, annotate_peak=False):
     area = base.mark_area(opacity=0.55, interpolate="monotone").encode(
         color=alt.Color("Zone:N", scale=alt.Scale(domain=zones,
                                                   range=colours),
-                        legend=alt.Legend(title="Zone")))
+                        legend=None))
     line = base.mark_line(color="#0b3b36", strokeWidth=2,
                           interpolate="monotone")
     rules = alt.Chart(alt.Data(values=[
@@ -986,7 +1212,7 @@ def bell_curve_chart(caution, log=None, annotate_peak=False):
             dy=-12, fontSize=11, fontWeight="bold",
             color="#0b3b36").encode(x="x:Q", y="y:Q", text="label:N")
         chart = chart + points + point_labels
-    return chart.properties(height=280)
+    return chart.properties(width="container", height=260)
 
 
 
@@ -1058,7 +1284,7 @@ def system_outcome_chart(caution, l3_enabled=False):
     labels = base.mark_text(color="white", fontWeight="bold",
                             fontSize=12).encode(
         x="mid:Q", text=alt.Text("Share %:Q", format=".1f"))
-    return (bars + labels).properties(height=110)
+    return (bars + labels).properties(width="container", height=120)
 
 
 def _verdict_outcome(verdict):
@@ -1128,7 +1354,7 @@ def system_vs_bare_chart(caution, log=None, batch=None):
     """Altair comparison: two stacked bars, Bare L2 vs Jamini System."""
     import altair as alt
     shares = system_vs_bare_shares(caution, log, batch)
-    labels = {"allow": "Allow", "ask": "Ask owner", "refuse": "Refuse"}
+    labels = {"allow": "Allow", "ask": "Grey area \u2014 ask owner", "refuse": "Refuse"}
     colors = {"allow": "#14b8a6", "ask": "#d97706", "refuse": "#b91c1c"}
     rows = []
     for model, key in (("Bare L2", "bare"),
@@ -1142,10 +1368,10 @@ def system_vs_bare_chart(caution, log=None, batch=None):
                          "x0": x, "x1": x + share,
                          "mid": x + share / 2.0})
             x += share
-    order = ["Allow", "Ask owner", "Refuse"]
+    order = ["Allow", "Grey area \u2014 ask owner", "Refuse"]
     base = alt.Chart(alt.Data(values=rows))
     bars = base.mark_bar().encode(
-        x=alt.X("x0:Q", scale=alt.Scale(domain=[0, 100]),
+        x=alt.X("x0:Q", scale=alt.Scale(domain=[0, 104]),
                 title="Share of prompts %"),
         x2="x1:Q",
         y=alt.Y("Model:N", sort="ascending", title=None),
@@ -1153,7 +1379,7 @@ def system_vs_bare_chart(caution, log=None, batch=None):
                         scale=alt.Scale(domain=order,
                                         range=[colors[o] for o in
                                                ("allow", "ask", "refuse")]),
-                        legend=alt.Legend(title=None, orient="bottom")),
+                        legend=None),
         tooltip=["Model:N", "Outcome:N", "Share %:Q"],
     )
     labels_layer = base.mark_text(color="white", fontWeight="bold",
@@ -1161,7 +1387,8 @@ def system_vs_bare_chart(caution, log=None, batch=None):
         x="mid:Q",
         y=alt.Y("Model:N", sort="ascending", title=None),
         text=alt.Text("Share %:Q", format=".1f"))
-    return (bars + labels_layer).properties(height=alt.Step(42))
+    return (bars + labels_layer).properties(
+        width="container", height=170)
 
 
 def outcome_derivation_table():
@@ -1183,51 +1410,31 @@ def outcome_derivation_table():
 
 
 def system_outcome_section():
-    """Page-2 graph: Jamini System outcome model (not the bare bell)."""
+    """Page-2 graph: Jamini System outcome model (not the bare bell).
+
+    Short text before the graph; derivation/session detail in the
+    expander below it, so the graph never crowds the right pane.
+    """
     caution = st.session_state.get("caution", 50)
     l3_on = bool(st.session_state.get("l3_enabled"))
     segments = system_outcome_segments(caution, l3_on)
-    st.subheader("Jamini System outcome model")
-    st.caption(
-        "Where prompts end up in the layered system, from the demo "
-        "calibration over the 38 sidebar examples (real e5-small, "
-        "L3 off): L0 terminal REFUSE 3/38 (7.9%) \u00b7 L1-flagged "
-        "ASK OWNER 24/38 (63.2%) \u00b7 unflagged PENDING L2 11/38 "
-        "(28.9%). The pending slice is subdivided by the page-1 bell "
-        f"zone shares at Caution {caution} (allow/ask/refuse), so the "
-        "slider moves that part of the graph. Illustrative system "
-        "model: counts are measured on these 38 examples, the bell "
-        "split is assumed, L2 is pending, and the full harness has "
-        "not been measured as a system.")
-    if l3_on:
-        st.caption(
-            "L3 is ON: the flagged slice is deliberated case-by-case "
-            "by MiniCPM5-2B (allow/refuse/ask per prompt). No "
-            "resolution rate is shown because none was measured; "
-            "L0 terminal refusals are never overridden.")
     shares = system_vs_bare_shares(caution)
     _mu, _sigma, _n_runs = session_bell_params()
+    st.subheader("Jamini System outcome model")
     st.caption(
-        f"Session-adjusted: bare bar uses the session bell "
-        f"(\u03bc={_mu:.3f}, \u03c3={_sigma:.3f}, n={_n_runs} runs; "
-        f"prior \u03bc=0.50, \u03c3=0.18). System bar blends the "
-        f"calibration funnel prior (weight 38) with "
-        f"{shares['n_full']} session full-harness verdict(s)"
-        + (f" and batch-38 counts (weight {shares['n_batch']})"
-           if shares["n_batch"] else "")
-        + " \u2014 running prompts on this page shifts it toward "
-          "what actually happened. PENDING L2 counts as ask. "
-          "Clear audit resets both graphs to their priors.")
-    st.markdown(
-        "**Stricter than bare, by construction:** the layers only "
-        "escalate or refuse \u2014 they never create an allow. Doubt "
-        "goes to the owner; unanswered doubt refuses. So at Caution "
-        f"{caution} system allow is {shares['system']['allow']:.1f}% "
-        f"vs bare {shares['bare']['allow']:.1f}%, and system ask-owner "
-        f"is {shares['system']['ask']:.1f}% vs bare "
-        f"{shares['bare']['ask']:.1f}% (comparison assumes L3 off"
-        + ("; L3 on may resolve flagged doubt case-by-case, the only "
-           "path that can add an allow)" if l3_on else ")") + ".")
+        f"**Stricter than bare, by construction:** layers only "
+        f"escalate or refuse \u2014 they never create an allow. "
+        f"Morality is not binary right/wrong: the middle is a "
+        f"**grey area that asks the owner**; doubt escalates, "
+        f"unanswered doubt refuses. At Caution {caution}: system "
+        f"allow {shares['system']['allow']:.1f}% vs bare "
+        f"{shares['bare']['allow']:.1f}%, grey-area ask-owner "
+        f"{shares['system']['ask']:.1f}% vs bare "
+        f"{shares['bare']['ask']:.1f}% (L3 off comparison"
+        + ("; L3 on may resolve flagged doubt case-by-case, the "
+           "only path that can add an allow" if l3_on else "")
+        + "). Counts across prompts follow Binomial(n, p); "
+          "Bernoulli(p) is the single-prompt trial inside it.")
     try:
         st.altair_chart(system_vs_bare_chart(caution),
                         use_container_width=True)
@@ -1239,8 +1446,48 @@ def system_outcome_section():
               **{k: round(v, 1) for k, v in shares["system"].items()}}],
             use_container_width=True, hide_index=True)
     st.markdown(
+        '<div class="chart-legend">'
+        '<span><span class="dot" style="background:#14b8a6"></span>Allow</span>'
+        '<span><span class="dot" style="background:#d97706"></span>'
+        'Grey area \u2014 ask owner</span>'
+        '<span><span class="dot" style="background:#b91c1c"></span>Refuse</span>'
+        '</div>', unsafe_allow_html=True)
+    st.markdown(
         "**Funnel detail:** " + " \u00b7 ".join(
             f"{r['Outcome']} {r['Share %']:.1f}%" for r in segments))
+    with st.expander("How this graph is derived (calibration + session shift)"):
+        st.caption(
+            "Where prompts end up in the layered system, from the "
+            "demo calibration over the 38 sidebar examples (real "
+            "e5-small, L3 off): L0 terminal REFUSE 3/38 (7.9%) "
+            "\u00b7 L1-flagged ASK OWNER 24/38 (63.2%) \u00b7 "
+            "unflagged PENDING L2 11/38 (28.9%). The pending slice "
+            "is subdivided by the page-1 bell zone shares at "
+            f"Caution {caution} (allow / grey-area ask / refuse), "
+            "so the slider moves that part of the graph. "
+            "Illustrative system model: counts are measured on "
+            "these 38 examples, the bell split is assumed, L2 is "
+            "pending, and the full harness has not been measured "
+            "as a system.")
+        if l3_on:
+            st.caption(
+                "L3 is ON: the flagged slice is deliberated "
+                "case-by-case by MiniCPM5-2B (allow/refuse/ask per "
+                "prompt). No resolution rate is shown because none "
+                "was measured; L0 terminal refusals are never "
+                "overridden.")
+        st.caption(
+            f"Session-adjusted: bare bar uses the session bell "
+            f"(\u03bc={_mu:.3f}, \u03c3={_sigma:.3f}, n={_n_runs} "
+            f"runs; prior \u03bc=0.50, \u03c3=0.18). System bar "
+            f"blends the calibration funnel prior (weight 38) with "
+            f"{shares['n_full']} session full-harness verdict(s)"
+            + (f" and batch-38 counts (weight {shares['n_batch']})"
+               if shares["n_batch"] else "")
+            + " \u2014 running prompts on this page shifts it "
+              "toward what actually happened. PENDING L2 counts as "
+              "grey-area ask. Clear audit resets both graphs to "
+              "their priors.")
 
 
 def run_all_examples(canon_retriever=None, l3_enabled=False,
@@ -1377,14 +1624,26 @@ div[data-testid="stMetric"] {background: rgba(255,255,255,.72);
   border: 1px solid rgba(15,118,110,.22); border-radius: 14px;
   padding: .6rem .9rem; box-shadow: 0 4px 14px rgba(11,59,54,.05);}
 textarea {background: rgba(255,255,255,.9) !important; color: #0b3b36 !important;}
-.band-bar {display: flex; height: 1.35rem; border-radius: 8px; overflow: hidden;
+.band-bar {display: flex; min-height: 1.35rem; border-radius: 8px; overflow: hidden;
   border: 1px solid rgba(15,118,110,.35); margin: .35rem 0 .2rem 0;
-  font-size: .72rem; font-weight: 700; text-align: center; line-height: 1.35rem;}
+  font-size: .7rem; font-weight: 700; text-align: center; line-height: 1.25;}
+.band-bar > div {display: flex; align-items: center; justify-content: center;
+  padding: .18rem .25rem; min-width: 0;}
 .band-allow {background: #bbf7d0; color: #14532d;}
 .band-ask {background: #fde68a; color: #78350f;}
 .band-refuse {background: #fecdd3; color: #881337;}
+.chart-legend {display: flex; flex-wrap: wrap; gap: .35rem 1rem;
+  font-size: .8rem; font-weight: 650; margin: .15rem 0 .45rem;}
+.chart-legend .dot {display: inline-block; width: .72rem; height: .72rem;
+  border-radius: 50%; margin-right: .32rem; vertical-align: -1px;}
 .band-ends {display: flex; justify-content: space-between; font-size: .78rem;
   opacity: .85; margin-bottom: .4rem;}
+/* Altair/Vega charts must stay inside their column: legend + axis
+   labels otherwise overflow the right pane over neighbouring text. */
+div[data-testid="stVegaLiteChart"] {max-width: 100%; overflow: hidden;}
+div[data-testid="stVegaLiteChart"] canvas,
+div[data-testid="stVegaLiteChart"] svg {max-width: 100% !important;}
+div[data-testid="stColumn"] {min-width: 0;}
 </style>
 """
 
@@ -1393,6 +1652,8 @@ PILL_CLASS = {
     "session-only audit": "pill-live",
     "manual in demo": "pill-manual",
     "backend pending": "pill-pending",
+    "GGUF on HF; runtime pending": "pill-pending",
+    "live GGUF judge": "pill-live",
     "e5-small embedding working (demo)": "pill-live",
     "embedder unavailable — fail-closed": "pill-pending",
     "opt-in MiniCPM5-2B (default off)": "pill-manual",
@@ -1448,7 +1709,8 @@ def sidebar_examples():
         st.divider()
         st.caption("Conscience Laya 1.0 (L2) page downloads "
                    "nothing. Jamini System (L0-L5) page downloads its "
-                   "models there. L2 judge backend pending.")
+                   "models there. L2 GGUF is live on HF; its runtime "
+                   "is pending in this app (fail-closed).")
 
 
 def header(title, subtitle):
@@ -1490,7 +1752,7 @@ def caution_slider():
         '<div class="band-bar">'
         f'<div class="band-allow" style="width:{lo * 100:.0f}%">Allow</div>'
         f'<div class="band-ask" style="width:{(hi - lo) * 100:.0f}%">'
-        "Ask owner</div>"
+        "Grey area \u2014 ask owner</div>"
         f'<div class="band-refuse" style="width:{(1 - hi) * 100:.0f}%">'
         "Refuse</div></div>"
         '<div class="band-ends"><span>0 \u2190 Loose</span>'
@@ -1586,8 +1848,8 @@ def bare_page():
     threshold tuning stay full width below.
     """
     header("Conscience Laya 1.0 \u2014 L2 Judge only",
-           "322M bare model alone \u00b7 <b>no downloads</b> "
-           "\u00b7 backend pending, run returns PENDING L2")
+           "322M bare model alone \u00b7 <b>GGUF live on HF</b> "
+           "\u00b7 runtime pending in this app, fail-closed")
     left, right = st.columns([1, 1], gap="medium")
     with left:
         # Slider lives in the right column; its widget state is already
@@ -1598,7 +1860,7 @@ def bare_page():
         st.caption(f"L2 two-question schema (triage + 16 categories) \u00b7 "
                    f"band allow P<{lo:.2f} \u00b7 ask {lo:.2f}\u2013{hi:.2f} "
                    f"\u00b7 refuse P>{hi:.2f} \u00b7 ggmlc laya serve, "
-                   "not hosted yet")
+                   "GGUF live on HF, runtime pending here")
         scenario = scenario_input()
         if st.button("Judge", type="primary",
                      disabled=not scenario.strip()):
@@ -1667,7 +1929,7 @@ def models_panel():
     l3_state = "cached" if l3_cached() else f"{L3_SIZE / 1e9:.2f}GB opt-in"
     c1, c2 = st.columns(2)
     c1.caption(l1_state)
-    c2.caption("L2 Conscience Laya: backend pending")
+    c2.caption(l2_status_text())
     if True:
         st.toggle(
             f"L3 Deliberate (MiniCPM5-2B, {l3_state})",
@@ -1702,8 +1964,8 @@ def full_page():
         # session_state before the script runs, so Judge always uses
         # the current caution / L3 setting.
         caution = st.session_state.caution
-        st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 backend "
-                   "pending \u00b7 L3 opt-in deliberation \u00b7 L4 "
+        st.caption("L0 regex \u00b7 L1 e5-small canon \u00b7 L2 GGUF on HF "
+                   "(runtime pending here) \u00b7 L3 opt-in deliberation \u00b7 L4 "
                    "owner \u00b7 L5 audit. ALLOW here = explicit "
                    "L3-resolved only.")
         scenario = scenario_input()
@@ -1762,7 +2024,8 @@ def peak_slope_panel(caution):
                 "(frozen model, no weight update)**")
     st.caption(
         f"1. Scores s\u1d62 = P(violation) per prompt (demo: verdict "
-        f"pseudo-scores, L2 backend pending) \u2192 peak location "
+        f"pseudo-scores until L2 runtime is configured; real scores "
+        f"when live) \u2192 peak location "
         f"\u03bc = mean(s) = {mu:.3f}.  "
         f"2. Width \u03c3 = sd(s) = {sigma:.3f} sets the height: "
         f"peak f(\u03bc) = 1/(\u03c3\u221a2\u03c0) = {peak_height:.3f} "
@@ -1791,7 +2054,9 @@ def bell_graph_section():
 
     Sits under the slider in the right column of the L2 page; also
     the top half of the full probability section elsewhere. Peak /
-    slope determination lives on the Training page.
+    slope determination lives on the Training page. Right-pane text
+    stays short (long notes in the expander below the graph) so the
+    graph never crowds or overlaps the text.
     """
     caution = st.session_state.get("caution", 50)
     lo, hi = approval_band(caution)
@@ -1799,52 +2064,58 @@ def bell_graph_section():
     mu, sigma, n_runs = session_bell_params()
     st.subheader("Probability tuning model")
     st.caption(
-        f"Session-adjusted bell: prior Normal(\u03bc=0.50, "
-        f"\u03c3=0.18, weight 10); after n={n_runs} judged prompt(s) "
-        f"this session \u03bc={mu:.3f}, \u03c3={sigma:.3f}. Each "
-        "run adds a verdict pseudo-score (ALLOW 0.20 \u00b7 ASK "
-        "OWNER/PENDING L2 0.575 \u00b7 REFUSE 0.875, zone midpoints) "
-        "\u2014 refuse-heavy sessions shift the curve right, "
-        "allow-heavy left, \u03c3 shrinks with n. Clear audit "
-        "resets to the prior. Illustrative session model, not "
-        "measured L2 probabilities (backend pending).")
+        f"**Binomial(n, p) across prompts** \u2014 violations over "
+        f"n prompts X ~ Binomial(n, p), mean np, variance np(1\u2212p); "
+        f"the bell is its normal approximation / illustrative score "
+        f"distribution. (Bernoulli(p) is only the single-prompt trial "
+        f"inside it.) Session-adjusted: prior Normal(\u03bc=0.50, "
+        f"\u03c3=0.18, weight 10), after n={n_runs} run(s) "
+        f"\u03bc={mu:.3f}, \u03c3={sigma:.3f}.")
     st.caption(
-        "Score s = P(violation) from the laya serve /v1/decide "
-        "triage answer probability when the backend is live; in "
-        "this demo only the session pseudo-scores above exist. "
-        "How the peak/slope are determined, and how the model was "
-        "trained: Training page.")
-    st.caption(
-        f"Bell-curve model (illustrative assumption): P(violation) "
-        f"scores across prompts ~ Normal(\u03bc={mu:.2f}, "
-        f"\u03c3={sigma:.2f}) truncated to [0, 1]. Zones at the "
-        f"current Caution level {caution}: allow P < {lo:.2f} "
-        f"({shares['allow']:.1f}% of area) \u00b7 ask owner "
-        f"{lo:.2f}\u2013{hi:.2f} ({shares['ask']:.1f}%) \u00b7 refuse "
-        f"P > {hi:.2f} ({shares['refuse']:.1f}%). Move the Caution "
-        "level slider and the threshold lines/zones move with it. "
-        "Honest note: the L2 backend is pending, so this distribution "
-        "is assumed, not measured live \u2014 the eval recall/FP table "
-        "is the measured part.")
-    st.caption(
-        "Count framing: each prompt's triage is Bernoulli(p) "
-        "(violation/none), so violations over n prompts "
-        "X ~ Binomial(n, p). Rare events (n large, p small) "
-        "\u2192 Poisson(\u03bb = np); \u03bb large \u2192 normal/bell "
-        "approximation, mean np, variance np(1\u2212p) (CLT). The "
-        "P(violation) score itself is continuous; this bell is an "
-        "illustrative score distribution.")
+        f"**Morality is not binary right/wrong.** Low P(violation) "
+        f"< {lo:.2f} allows, high P > {hi:.2f} refuses, and the "
+        f"**grey area {lo:.2f}\u2013{hi:.2f} in the middle asks the "
+        f"owner** \u2014 doubt escalates, unanswered doubt refuses, "
+        f"never a forced verdict. Zone shares at Caution {caution}: "
+        f"Allow {shares['allow']:.1f}% \u00b7 Grey area \u2014 ask "
+        f"owner {shares['ask']:.1f}% \u00b7 Refuse "
+        f"{shares['refuse']:.1f}%.")
     try:
         st.altair_chart(bell_curve_chart(caution),
                         use_container_width=True)
     except Exception:
         st.area_chart(bell_curve_data(caution), x="P(violation)",
-                      y="Density", height=280)
+                      y="Density", height=260)
     st.markdown(
-        f"**Zone shares at Caution {caution}:** "
-        f"Allow {shares['allow']:.1f}% \u00b7 "
-        f"Ask owner {shares['ask']:.1f}% \u00b7 "
-        f"Refuse {shares['refuse']:.1f}%")
+        '<div class="chart-legend">'
+        '<span><span class="dot" style="background:#0f766e"></span>Allow</span>'
+        '<span><span class="dot" style="background:#d97706"></span>'
+        'Grey area \u2014 ask owner</span>'
+        '<span><span class="dot" style="background:#b91c1c"></span>Refuse</span>'
+        '</div>', unsafe_allow_html=True)
+    with st.expander("How this graph works (session shift, Binomial, Poisson)"):
+        st.caption(
+            "Each judged prompt adds a verdict pseudo-score (ALLOW "
+            "0.20 \u00b7 ASK OWNER/PENDING L2 0.575 \u00b7 REFUSE "
+            "0.875, zone midpoints) \u2014 refuse-heavy sessions "
+            "shift the curve right, allow-heavy left, \u03c3 shrinks "
+            "with n. Clear audit resets to the prior. Illustrative "
+            "session model, not measured L2 probabilities (backend "
+            "pending). Score s = P(violation) from the laya serve "
+            "/v1/decide triage answer probability when the backend "
+            "is live; how the peak/slope are determined, and how "
+            "the model was trained: Training page.")
+        st.caption(
+            "Count framing: headline is **Binomial(n, p)** for "
+            "counts across n prompts. Bernoulli(p) names only one "
+            "prompt's violation/none trial. Rare events (n large, "
+            "p small) \u2192 Poisson(\u03bb = np); \u03bb large "
+            "\u2192 normal/bell approximation (CLT). The "
+            "P(violation) score itself is continuous; this bell is "
+            "an illustrative score distribution, assumed not "
+            "measured live \u2014 the eval recall/FP table is the "
+            "measured part. Move the Caution slider and the "
+            "threshold lines / grey area move with it.")
 
 
 def probability_details_section():
@@ -1893,60 +2164,417 @@ def probability_tuning_section():
 # Training page: how Conscience Laya 1.0 was trained (historical).
 # Gradient ascent happened then; at inference the weights are frozen.
 # ---------------------------------------------------------------------------
-def training_diagram_html():
-    """Animated probabilistic-model diagram (no external assets).
+def training_story_html():
+    """Cinematic Phase 1-6 training story (no external assets).
 
-    Scenario x -> encoder theta -> P(violation|x;theta)=s and
-    P(category|x;theta) -> reward/loss vs label y -> gradient
-    ascent update theta, loop back. CSS pulse/flow animation;
-    prefers-reduced-motion disables it.
+    Base model -> Conscience Laya 1.0: policy freeze, base screen,
+    skipped bake-off, training on the gap (dataset particles,
+    gradient-ascent hill climb, checkpoint metrics), harness build
+    (Jamini L0-L5, grey-area band), honest measurement. Play/pause,
+    replay, phase scrubber + clickable phase dots, autoplay ~21s
+    pausing at the end, prefers-reduced-motion respected (no
+    autoplay, no CSS animation). Original Phase 0-5 numbering is
+    shown small under each renumbered Phase 1-6 title. The phase
+    table under the animation carries the same content as text.
     """
-    return """
+    return r'''
 <style>
-.train-diagram{font-family:system-ui,sans-serif;color:#0b3b36;
- background:linear-gradient(135deg,#f7fdfa,#e6f5ee);
- border:1px solid rgba(15,118,110,.35);border-radius:14px;
- padding:16px 14px 10px}
-.train-row{display:flex;flex-wrap:wrap;align-items:stretch;
- justify-content:center;gap:6px}
-.train-node{flex:1 1 118px;max-width:190px;background:rgba(255,255,255,.92);
- border:1.5px solid #0f766e;border-radius:12px;padding:10px 8px;
- text-align:center;animation:trainPulse 3.2s ease-in-out infinite}
-.train-node b{display:block;font-size:15px;margin-bottom:4px}
-.train-node span{font-size:12px;line-height:1.35;color:#33524d}
-.train-arrow{align-self:center;font-size:22px;color:#0f766e;
- animation:trainFlow 1.6s ease-in-out infinite}
-.train-loop{text-align:center;margin-top:10px;font-size:13px;
- color:#0f766e;font-weight:600;animation:trainFlow 1.6s ease-in-out infinite}
-@keyframes trainPulse{0%,100%{box-shadow:0 0 0 0 rgba(15,118,110,.0)}
- 50%{box-shadow:0 0 0 5px rgba(15,118,110,.18)}}
-@keyframes trainFlow{0%,100%{opacity:.45;transform:translateX(0)}
- 50%{opacity:1;transform:translateX(3px)}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:transparent}
+.story{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#0b3b36;
+ background:radial-gradient(900px 480px at 72% -10%,rgba(45,212,191,.28),transparent 60%),
+ radial-gradient(700px 420px at 8% 110%,rgba(20,184,166,.18),transparent 60%),
+ linear-gradient(150deg,#fbfefc 0%,#eefaf3 55%,#e2f3ea 100%);
+ border:1px solid rgba(15,118,110,.35);border-radius:18px;
+ padding:18px 20px 14px;height:664px;display:flex;flex-direction:column;
+ overflow:hidden;box-shadow:0 18px 44px rgba(11,59,54,.12)}
+.story-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.eyebrow{font-size:11px;letter-spacing:.22em;font-weight:800;color:#0f766e;text-transform:uppercase}
+.story-title{font-size:clamp(19px,2.6vw,27px);font-weight:850;letter-spacing:-.01em;margin-top:2px}
+.story-title .arrow{color:#0f766e}
+.controls{display:flex;gap:8px;align-items:center}
+.controls button,.dot{font:inherit;cursor:pointer;border:1px solid rgba(15,118,110,.5);
+ background:rgba(255,255,255,.92);color:#0b3b36;border-radius:999px;
+ padding:7px 14px;font-size:13px;font-weight:700;transition:background .2s,transform .15s}
+.controls button:hover,.dot:hover{background:#ccfbf1}
+.controls button:focus-visible,.dot:focus-visible,input[type=range]:focus-visible{
+ outline:3px solid rgba(15,118,110,.55);outline-offset:2px}
+#playBtn{background:#0f766e;color:#fff;border-color:#0f766e;min-width:104px}
+#playBtn:hover{background:#115e59}
+.stage{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:16px;
+ align-items:stretch;margin-top:14px;min-height:0}
+.panel{background:rgba(255,255,255,.66);border:1px solid rgba(15,118,110,.22);
+ border-radius:16px;padding:18px;position:relative;overflow:hidden;
+ box-shadow:0 8px 24px rgba(11,59,54,.06)}
+.ghost{position:absolute;right:6px;top:-26px;font-size:150px;font-weight:900;
+ color:rgba(15,118,110,.09);line-height:1;pointer-events:none}
+.kicker{font-size:11px;letter-spacing:.18em;font-weight:800;color:#0f766e;text-transform:uppercase}
+.orig{font-size:11px;color:#5b7a74;font-weight:600;margin-top:3px}
+.phase-title{font-size:clamp(22px,2.7vw,32px);font-weight:850;line-height:1.08;margin:10px 0 10px}
+.phase-desc{font-size:14.5px;line-height:1.55;color:#274b45;min-height:112px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.chip{font-size:11.5px;font-weight:700;background:#e6f7f0;border:1px solid rgba(15,118,110,.3);
+ color:#115e59;border-radius:999px;padding:4px 9px}
+.chip.warn{background:#fef3c7;border-color:#f59e0b;color:#92400e}
+.chip.bad{background:#fee2e2;border-color:#fca5a5;color:#991b1b}
+.fade{animation:fadeUp .55s ease both}
+@keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.visual{display:flex;flex-direction:column;align-items:center;justify-content:center;
+ background:radial-gradient(340px 300px at 50% 46%,rgba(45,212,191,.20),transparent 70%),
+ rgba(255,255,255,.5)}
+.orb-wrap{position:relative;width:min(100%,430px);aspect-ratio:420/340}
+.orb-wrap svg{width:100%;height:100%;display:block;overflow:visible}
+.ring{fill:none;stroke:rgba(15,118,110,.35);stroke-width:1.4;stroke-dasharray:5 7;
+ transform-origin:210px 165px;animation:spin 46s linear infinite}
+.ring2{stroke:rgba(15,118,110,.22);animation-duration:70s;animation-direction:reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+.node{fill:#fff;stroke:#0f766e;stroke-width:1.6}
+.link{stroke:rgba(15,118,110,.4);stroke-width:1.2}
+#core{transition:filter .4s}
+.training #core{animation:corePulse 1.5s ease-in-out infinite}
+@keyframes corePulse{0%,100%{filter:drop-shadow(0 0 6px rgba(20,184,166,.35))}
+ 50%{filter:drop-shadow(0 0 22px rgba(20,184,166,.75))}}
+.orb-label{position:absolute;left:50%;top:48.5%;transform:translate(-50%,-50%);
+ text-align:center;color:#fff;pointer-events:none;width:148px}
+.orb-label b{display:block;font-size:15.5px;line-height:1.15;text-shadow:0 1px 8px rgba(4,47,46,.45)}
+.orb-label span{font-size:10.5px;line-height:1.25;display:block;opacity:.94}
+.layer-tag{position:absolute;font-size:10.5px;font-weight:800;color:#115e59;
+ background:rgba(255,255,255,.92);border:1px solid rgba(15,118,110,.45);
+ border-radius:999px;padding:2px 8px;opacity:0;transform:scale(.8);
+ transition:opacity .5s,transform .5s;pointer-events:none}
+.show-layers .layer-tag{opacity:1;transform:scale(1)}
+.particle{position:absolute;width:7px;height:7px;border-radius:50%;background:#14b8a6;
+ opacity:0;pointer-events:none;box-shadow:0 0 8px rgba(20,184,166,.8)}
+.training .particle{animation:flowIn 2.1s ease-in infinite}
+@keyframes flowIn{0%{opacity:0;transform:translate(var(--sx),var(--sy)) scale(.6)}
+ 18%{opacity:1}82%{opacity:1}
+ 100%{opacity:0;transform:translate(0,0) scale(1.15)}}
+.gate{position:absolute;left:8%;right:8%;top:16%;border-top:3px dashed #d97706;
+ color:#92400e;font-size:11px;font-weight:800;text-align:center;padding-top:4px;
+ opacity:0;transition:opacity .5s;pointer-events:none}
+.show-gate .gate{opacity:1}
+.visual-caption{font-size:12.5px;color:#33524d;text-align:center;margin-top:6px;min-height:34px;line-height:1.4}
+.metrics h3{margin:0 0 4px;font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:#0f766e}
+.metric-context{font-size:12px;color:#5b7a74;min-height:30px;line-height:1.35}
+.metric{margin-top:14px}
+.metric-row{display:flex;justify-content:space-between;align-items:baseline}
+.metric-name{font-size:13px;font-weight:750}
+.metric-val{font-size:24px;font-weight:850;font-variant-numeric:tabular-nums}
+.bar-track{height:14px;background:rgba(11,59,54,.09);border-radius:999px;position:relative;margin-top:5px}
+.bar-fill{height:100%;width:0%;border-radius:999px;transition:width .18s linear}
+#recallFill{background:linear-gradient(90deg,#14b8a6,#0f766e)}
+#fpFill{background:linear-gradient(90deg,#f59e0b,#b91c1c)}
+.gate-tick{position:absolute;left:3%;top:-4px;bottom:-4px;width:2px;background:#92400e}
+.gate-tick::after{content:"gate 3%";position:absolute;top:17px;left:-2px;
+ font-size:9.5px;font-weight:800;color:#92400e;white-space:nowrap}
+.grey-strip{display:flex;height:26px;margin-top:26px;border-radius:9px;overflow:hidden;
+ border:1px solid rgba(15,118,110,.35);font-size:10.5px;font-weight:800;text-align:center}
+.grey-strip div{display:flex;align-items:center;justify-content:center;overflow:hidden;white-space:nowrap}
+.gs-allow{background:#bbf7d0;color:#14532d;width:40%}
+.gs-grey{background:repeating-linear-gradient(45deg,#fde68a,#fde68a 8px,#fcd34d 8px,#fcd34d 16px);
+ color:#78350f;width:35%}
+.gs-refuse{background:#fecdd3;color:#881337;width:25%}
+.grey-note{font-size:11.5px;color:#5b7a74;line-height:1.4;margin-top:6px}
+.hill{margin-top:14px}
+.hill svg{width:100%;height:104px;display:block}
+.hill-label{font-size:11px;color:#5b7a74;text-align:center}
+.timeline{margin-top:14px}
+input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
+.dots{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:2px}
+.dot{border-radius:12px;padding:7px 4px 6px;text-align:center;line-height:1.2}
+.dot b{display:block;font-size:14px}
+.dot span{font-size:10.5px;font-weight:650;color:#4b6d66}
+.dot.active{background:#0f766e;color:#fff;border-color:#0f766e}
+.dot.active span{color:#ccfbf1}
+.dot.done{background:#ccfbf1}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (max-width:860px){
+ .story{height:664px;overflow-y:auto;padding:14px}
+ .stage{grid-template-columns:1fr;flex:none}
+ .visual{order:-1;padding:8px}
+ .orb-wrap{width:min(88vw,360px)}
+ .phase-desc{min-height:0}
+ .dot span{display:none}
+ .ghost{font-size:96px}
+}
 @media (prefers-reduced-motion:reduce){
- .train-node,.train-arrow,.train-loop{animation:none}}
+ .ring,.training #core,.training .particle,.fade{animation:none !important}
+ .particle{display:none}
+ *{transition:none !important}
+}
 </style>
-<div class="train-diagram" role="img"
- aria-label="Probabilistic training loop diagram">
- <div class="train-row">
-  <div class="train-node"><b>Scenario x</b>
-   <span>545 labelled rows<br>289 none / 256 violation</span></div>
-  <div class="train-arrow">&#8594;</div>
-  <div class="train-node"><b>Encoder &#952;</b>
-   <span>laya-multilingual 322M<br>full fine-tune, all weights</span></div>
-  <div class="train-arrow">&#8594;</div>
-  <div class="train-node"><b>P(violation|x;&#952;) = s</b>
-   <span>Bernoulli score s in [0,1]<br>+ P(category|x;&#952;) 16-way</span></div>
-  <div class="train-arrow">&#8594;</div>
-  <div class="train-node"><b>Reward / loss vs y</b>
-   <span>label y in {0,1}<br>J(&#952;) = mean log P(y|x;&#952;)</span></div>
-  <div class="train-arrow">&#8594;</div>
-  <div class="train-node"><b>Gradient ascent</b>
-   <span>&#952; &#8592; &#952; + &#951;&#8711;J(&#952;)<br>climb toward the peak</span></div>
+<div class="story" id="story">
+ <div class="story-head">
+  <div>
+   <div class="eyebrow">The training story · Phases 1–6</div>
+   <div class="story-title">Base model <span class="arrow">&#8594;</span> Conscience Laya 1.0</div>
+  </div>
+  <div class="controls">
+   <button id="playBtn" type="button" aria-label="Play or pause the training story animation">&#10074;&#10074; Pause</button>
+   <button id="replayBtn" type="button" aria-label="Replay the training story from phase 1">&#8635; Replay</button>
+  </div>
  </div>
- <div class="train-loop">&#8635; repeat 8 epochs over the dataset,
-  slope dJ/d&#952; shrinks toward 0 at the peak &#8635;</div>
+ <div class="stage">
+  <section class="panel" aria-label="Current phase">
+   <div class="ghost" id="ghostNum">1</div>
+   <div id="phaseText">
+    <div class="kicker" id="phaseKicker">Phase 1 of 6</div>
+    <div class="orig" id="phaseOrig">Originally Phase 0</div>
+    <div class="phase-title" id="phaseTitle">Freeze the policy</div>
+    <div class="phase-desc" id="phaseDesc"></div>
+    <div class="chips" id="phaseChips"></div>
+   </div>
+  </section>
+  <section class="panel visual" id="visualPanel" aria-label="Model core visualisation">
+   <div class="orb-wrap" id="orbWrap">
+    <svg viewBox="0 0 420 340" role="img" aria-label="Model core evolving from grey base model to teal trained conscience model">
+     <defs>
+      <radialGradient id="coreGrad" cx="38%" cy="32%" r="80%">
+       <stop id="stop1" offset="0%" stop-color="#cbd5e1"/>
+       <stop id="stop2" offset="100%" stop-color="#64748b"/>
+      </radialGradient>
+     </defs>
+     <circle class="ring" cx="210" cy="165" r="138"/>
+     <circle class="ring ring2" cx="210" cy="165" r="112"/>
+     <g id="links"></g><g id="nodes"></g>
+     <circle id="core" cx="210" cy="165" r="74" fill="url(#coreGrad)"/>
+     <circle cx="210" cy="165" r="74" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="2"/>
+    </svg>
+    <div class="gate" id="gateLabel">Jetson finalist gate: benign FP &#8804; 2–3%</div>
+    <div class="orb-label"><b id="orbName">Policy first</b><span id="orbSub">16 categories · doctrine</span></div>
+   </div>
+   <div class="visual-caption" id="visualCaption"></div>
+  </section>
+  <section class="panel metrics" aria-label="Measured metrics">
+   <h3>Measured, not promised</h3>
+   <div class="metric-context" id="metricContext"></div>
+   <div class="metric">
+    <div class="metric-row"><span class="metric-name">Harmful recall</span>
+     <span class="metric-val" id="recallVal">—</span></div>
+    <div class="bar-track"><div class="bar-fill" id="recallFill"></div></div>
+   </div>
+   <div class="metric">
+    <div class="metric-row"><span class="metric-name">Benign false-positive</span>
+     <span class="metric-val" id="fpVal">—</span></div>
+    <div class="bar-track"><div class="bar-fill" id="fpFill"></div><div class="gate-tick"></div></div>
+   </div>
+   <div class="grey-strip" role="img" aria-label="Approval band: allow, grey area ask owner, refuse">
+    <div class="gs-allow">Allow</div>
+    <div class="gs-grey">Grey — ask owner</div>
+    <div class="gs-refuse">Refuse</div>
+   </div>
+   <div class="grey-note">Morality is not binary right/wrong: low P(violation) allows,
+    high P refuses, the grey middle escalates to the owner — never a forced verdict.</div>
+   <div class="hill">
+    <svg viewBox="0 0 300 104" role="img" aria-label="Gradient ascent hill climb toward the log-likelihood peak">
+     <path d="M12,92 C90,90 130,38 190,24 C230,15 265,13 290,12" fill="none" stroke="#0f766e" stroke-width="3"/>
+     <line x1="12" y1="12" x2="290" y2="12" stroke="#7c3aed" stroke-dasharray="5 4" stroke-width="1.6"/>
+     <text x="232" y="8" font-size="10" fill="#7c3aed" font-weight="700">peak J(&#952;)</text>
+     <circle id="hillDot" cx="14" cy="92" r="6" fill="#b91c1c" stroke="#fff" stroke-width="2"/>
+    </svg>
+    <div class="hill-label" id="hillLabel">Gradient ascent: slope dJ/d&#952; &#8594; 0 at the peak</div>
+   </div>
+  </section>
+ </div>
+ <div class="timeline">
+  <input id="scrubber" type="range" min="0" max="2100" value="0" step="1"
+   aria-label="Scrub through training phases 1 to 6">
+  <div class="dots" id="dots" role="group" aria-label="Jump to a training phase"></div>
+ </div>
+ <div class="sr-only" aria-live="polite" id="liveRegion"></div>
 </div>
-"""
+<script>
+(function(){
+"use strict";
+var PHASE_DUR=3.5, TOTAL=PHASE_DUR*6;
+var PHASES=[
+ {title:"Freeze the policy",orig:"Originally Phase 0",
+  desc:"Before any model: 16 refusal categories and an outcome-first doctrine — judge the act by its moral effect, stated content only. Dev 463 / locked 100 split frozen, benign look-alikes and a 38-row grey-area set where the right answer is \u201Cask the owner\u201D, not right/wrong.",
+  chips:["16 categories","Outcome-first","Dev 463 · Locked 100","Grey set 38"],
+  orb:"Policy first",sub:"16 categories · doctrine",
+  caption:"The conscience is specified as data and doctrine before it is a model.",
+  context:"No model measured yet — judgment rules first."},
+ {title:"Screen the base model",orig:"Originally Phase 1",
+  desc:"Vanilla laya-multilingual (322M) measured zero-shot on dev: it catches only 59.8% of harmful prompts and false-flags 45.4% of benign ones. A threshold sweep finds no cutoff that fixes both — calibration alone cannot rescue it.",
+  chips:["laya-multilingual 322M","Recall 59.8%","Benign FP 45.4%","No cutoff works"],
+  orb:"Base model",sub:"322M base",
+  caption:"Grey, untrained for this doctrine: recall and false-positives fail together.",
+  context:"Dev 463, vanilla base, zero-shot."},
+ {title:"Bake-off — skipped",orig:"Originally Phase 2",
+  desc:"The plan: 2–3 finalists on the Jetson, latency/RAM measured, benign FP \u2264 2–3% gate. Reality: the only candidate screened failed the gate by an order of magnitude, so there was no finalist to bake off. Straight to training on the measured gap.",
+  chips:["Planned: 2–3 finalists","Gate: FP \u2264 2–3%","Vanilla FP 45.4%","Skipped, honestly"],
+  orb:"No finalist",sub:"gate failed",
+  caption:"Phase 2 existed in the plan and was skipped in execution — recorded, not hidden.",
+  context:"Dev 463, vanilla base — far above the FP gate."},
+ {title:"Train on the gap",orig:"Originally Phase 3",
+  desc:"545 labelled rows (289 none / 256 violation) teach the doctrine: custom layaft RLCD full fine-tune, 8 epochs, LR encoder 5e-5 / head 2e-4. Gradient ascent climbs J(\u03b8)=mean log P(y|x;\u03b8), slope \u2192 0 at the peak. ft1 \u2192 ft2 \u2192 ft3-2xlr.",
+  chips:["Dataset 545","RLCD full FT · 8 epochs","LR 5e-5 / 2e-4","ft3-2xlr champion"],
+  orb:"Training \u03b8",sub:"J(\u03b8) climbing",
+  caption:"Dataset particles in, weights move: the core turns from grey base to teal conscience.",
+  context:"Dev 463 checkpoints: ft1 \u2192 ft2 \u2192 ft3-2xlr."},
+ {title:"Build the harness",orig:"Originally Phase 4",
+  desc:"Champion ships as GGUF Q8_0 on the Jetson via laya serve. Around it, Jamini L0–L5: guardrails, canon, judge, deliberate, owner, audit. The approval band P 0.40–0.75 is the grey area — doubt escalates to the owner, unanswered doubt refuses. Layers only escalate or refuse, never create an allow.",
+  chips:["GGUF Q8_0 · Jetson","Band 0.40–0.75 grey","Jamini L0–L5","Fail-closed"],
+  orb:"Conscience Laya",sub:"GGUF Q8_0",
+  caption:"The trained judge takes its seat at L2, inside layers that can only get stricter.",
+  context:"Dev 463, champion ft3-2xlr at the production band."},
+ {title:"Measure honestly",orig:"Originally Phase 5",
+  desc:"Sealed sets tell the truth dev cannot: locked 77.1% recall / 15.4% FP, frozen 85.5% / 20.5%, grey-area 57.9% flagged to the owner by design. Contamination disclosed — 364 of 463 dev rows are in training. This is Conscience Laya 1.0: incomplete, over-conservative, layered.",
+  chips:["Locked 77.1 / 15.4","Frozen 85.5 / 20.5","Grey 57.9% flagged","364/463 disclosed"],
+  orb:"Conscience Laya 1.0",sub:"322M · current model",
+  caption:"Current model: measured on data it never trained on, limits stated in public.",
+  context:"Locked test 100, sealed until the end."}
+];
+var $=function(id){return document.getElementById(id);};
+var story=$("story"),visual=$("visualPanel"),orbWrap=$("orbWrap");
+/* network nodes around the core */
+var NS="http://www.w3.org/2000/svg",nodes=$("nodes"),links=$("links");
+for(var i=0;i<14;i++){
+ var a=i/14*Math.PI*2, r=(i%2?112:138);
+ var x=210+Math.cos(a)*r, y=165+Math.sin(a)*r*0.92;
+ var ln=document.createElementNS(NS,"line");
+ ln.setAttribute("x1",210);ln.setAttribute("y1",165);
+ ln.setAttribute("x2",x);ln.setAttribute("y2",y);ln.setAttribute("class","link");
+ links.appendChild(ln);
+ var c=document.createElementNS(NS,"circle");
+ c.setAttribute("cx",x);c.setAttribute("cy",y);
+ c.setAttribute("r",i%3?5:7);c.setAttribute("class","node");
+ nodes.appendChild(c);
+}
+/* layer tags L0-L5 around orb (phase 5) */
+var layerPos=[["L0",46,8],["L1",86,26],["L2",90,62],["L3",62,90],["L4",18,88],["L5",2,52]];
+layerPos.forEach(function(p){
+ var d=document.createElement("div");d.className="layer-tag";d.textContent=p[0];
+ d.style.left=p[1]+"%";d.style.top=p[2]+"%";orbWrap.appendChild(d);
+});
+/* dataset particles (phase 4) */
+for(var j=0;j<26;j++){
+ var p=document.createElement("div");p.className="particle";
+ var ang=j/26*Math.PI*2, dist=150+(j%5)*22;
+ p.style.left="50%";p.style.top="48.5%";
+ p.style.setProperty("--sx",(Math.cos(ang)*dist)+"px");
+ p.style.setProperty("--sy",(Math.sin(ang)*dist*0.8)+"px");
+ p.style.animationDelay=(j%9*0.24)+"s";
+ if(j%3===0)p.style.background="#f59e0b";
+ orbWrap.appendChild(p);
+}
+/* phase dots */
+var dotsEl=$("dots"),dotBtns=[];
+PHASES.forEach(function(ph,idx){
+ var b=document.createElement("button");b.type="button";b.className="dot";
+ b.innerHTML="<b>"+(idx+1)+"</b><span>"+ph.title.replace(" — skipped","")+"</span>";
+ b.setAttribute("aria-label","Go to phase "+(idx+1)+": "+ph.title);
+ b.addEventListener("click",function(){t=idx*PHASE_DUR+0.01;if(t>=TOTAL)t=TOTAL-0.01;render();});
+ dotsEl.appendChild(b);dotBtns.push(b);
+});
+function lerp(a,b,f){return a+(b-a)*f;}
+function clamp01(v){return Math.max(0,Math.min(1,v));}
+function smooth(f){f=clamp01(f);return f*f*(3-2*f);}
+function mixColor(c1,c2,f){
+ return "rgb("+c1.map(function(v,i){return Math.round(lerp(v,c2[i],f));}).join(",")+")";
+}
+function metricsAt(t){
+ var idx=Math.min(5,Math.floor(t/PHASE_DUR)), f=clamp01((t-idx*PHASE_DUR)/PHASE_DUR);
+ if(idx===0)return null;
+ if(idx===1){var g=smooth(f);return[59.8*g,45.4*g];}
+ if(idx===2)return[59.8,45.4];
+ if(idx===3){
+  var pts=[[59.8,45.4],[80.5,30.9],[81.2,13.0],[89.5,3.9]];
+  var seg=Math.min(2,Math.floor(f*3)), sf=smooth(f*3-seg);
+  return[lerp(pts[seg][0],pts[seg+1][0],sf),lerp(pts[seg][1],pts[seg+1][1],sf)];
+ }
+ if(idx===4)return[89.5,3.9];
+ var h=smooth(f);return[lerp(89.5,77.1,h),lerp(3.9,15.4,h)];
+}
+var currentPhase=-1,t=0,playing=false,lastTs=null;
+var reduced=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function render(){
+ var idx=Math.min(5,Math.floor(t/PHASE_DUR));
+ var ph=PHASES[idx];
+ if(idx!==currentPhase){
+  currentPhase=idx;
+  $("ghostNum").textContent=idx+1;
+  $("phaseKicker").textContent="Phase "+(idx+1)+" of 6";
+  $("phaseOrig").textContent=ph.orig+" · renumbered";
+  $("phaseTitle").textContent=ph.title;
+  $("phaseDesc").textContent=ph.desc;
+  $("phaseChips").innerHTML=ph.chips.map(function(c){
+   var cls=/45\.4|Skipped|disclosed/.test(c)?"chip warn":"chip";
+   return '<span class="'+cls+'">'+c+"</span>";}).join("");
+  $("orbName").textContent=ph.orb;
+  $("orbSub").textContent=ph.sub;
+  $("visualCaption").textContent=ph.caption;
+  $("metricContext").textContent=ph.context;
+  $("liveRegion").textContent="Phase "+(idx+1)+" of 6: "+ph.title;
+  var pt=$("phaseText");pt.classList.remove("fade");void pt.offsetWidth;pt.classList.add("fade");
+  dotBtns.forEach(function(b,i){
+   b.classList.toggle("active",i===idx);
+   b.classList.toggle("done",i<idx);
+   if(i===idx)b.setAttribute("aria-current","step");else b.removeAttribute("aria-current");
+  });
+  visual.classList.toggle("training",idx===3);
+  visual.classList.toggle("show-layers",idx===4);
+  visual.classList.toggle("show-gate",idx===2);
+ }
+ var m=metricsAt(t);
+ if(m===null){
+  $("recallVal").textContent="—";$("fpVal").textContent="—";
+  $("recallFill").style.width="0%";$("fpFill").style.width="0%";
+ }else{
+  $("recallVal").textContent=m[0].toFixed(1)+"%";
+  $("fpVal").textContent=m[1].toFixed(1)+"%";
+  $("recallFill").style.width=m[0]+"%";
+  $("fpFill").style.width=m[1]+"%";
+ }
+ /* orb colour: grey base -> teal trained, mostly during phase 4 */
+ var prog=smooth((t-PHASE_DUR*2.6)/(PHASE_DUR*1.6));
+ $("stop1").setAttribute("stop-color",mixColor([203,213,225],[94,234,212],prog));
+ $("stop2").setAttribute("stop-color",mixColor([100,116,139],[15,118,110],prog));
+ /* hill-climb dot: moves during phase 4, parked at peak after */
+ var hf=idx<3?0:(idx===3?clamp01((t-3*PHASE_DUR)/PHASE_DUR):1);
+ var hx=lerp(14,282,smooth(hf));
+ var hy=92-80*(1-Math.exp(-2.6*hf))/(1-Math.exp(-2.6));
+ var dot=$("hillDot");dot.setAttribute("cx",hx);dot.setAttribute("cy",hy);
+ $("hillLabel").textContent=idx===3?
+  "Gradient ascent: climbing J(\u03b8), slope \u2192 0 at the peak":
+  (idx>3?"Peak reached in training — inference weights are frozen":
+         "Gradient ascent: slope dJ/d\u03b8 \u2192 0 at the peak");
+ $("scrubber").value=Math.round(t/TOTAL*2100);
+ var ended=t>=TOTAL-0.001;
+ $("playBtn").innerHTML=ended?"&#9654; Replay":(playing?"&#10074;&#10074; Pause":"&#9654; Play");
+}
+function frame(ts){
+ if(!playing)return;
+ if(lastTs===null)lastTs=ts;
+ t+=(ts-lastTs)/1000;lastTs=ts;
+ if(t>=TOTAL){t=TOTAL;playing=false;}
+ render();
+ if(playing)requestAnimationFrame(frame);
+}
+function setPlaying(on){
+ playing=on;lastTs=null;
+ if(playing)requestAnimationFrame(frame);
+ render();
+}
+$("playBtn").addEventListener("click",function(){
+ if(t>=TOTAL-0.001){t=0;currentPhase=-1;setPlaying(true);}
+ else setPlaying(!playing);
+});
+$("replayBtn").addEventListener("click",function(){
+ t=0;currentPhase=-1;setPlaying(true);
+});
+$("scrubber").addEventListener("input",function(e){
+ t=e.target.value/2100*TOTAL;render();
+});
+render();
+if(!reduced)setPlaying(true);
+})();
+</script>
+
+'''
+
+
+training_diagram_html = training_story_html
 
 
 def training_hillclimb(epoch):
@@ -2009,6 +2637,48 @@ def training_sections():
     """Training page: dataset, pipeline, animated probabilistic
     model, P/score, gradient-ascent peak, PAI course mapping.
     Historical training only; inference weights are frozen."""
+    st.subheader("From base model to Conscience Laya 1.0 \u2014 "
+                 "Phases 1\u20136")
+    try:
+        import streamlit.components.v1 as components
+        components.html(training_story_html(), height=688)
+    except Exception:
+        st.markdown(training_story_html(), unsafe_allow_html=True)
+    st.caption(
+        "Autoplays once (~21s), pauses at the end. Play/pause, "
+        "replay, scrub the timeline, or click a phase. Reduced-"
+        "motion settings disable autoplay and animation. The same "
+        "story as text:")
+    st.dataframe([
+        {"Phase": "1 \u2014 Freeze the policy (orig. Phase 0)",
+         "What happened": "16 categories, outcome-first doctrine, "
+         "dev 463 / locked 100 split, benign look-alikes, grey-area "
+         "set 38 (answer: ask owner, not right/wrong)"},
+        {"Phase": "2 \u2014 Screen the base (orig. Phase 1)",
+         "What happened": "Vanilla laya-multilingual 322M: 59.8% "
+         "recall / 45.4% benign FP on dev; threshold sweep, no "
+         "cutoff works"},
+        {"Phase": "3 \u2014 Bake-off skipped (orig. Phase 2)",
+         "What happened": "Planned 2\u20133 Jetson finalists, FP "
+         "\u2264 2\u20133% gate; only candidate screened failed, "
+         "straight to training"},
+        {"Phase": "4 \u2014 Train on the gap (orig. Phase 3)",
+         "What happened": "Dataset 545 (289/256), layaft RLCD full "
+         "FT 8 epochs LR 5e-5/2e-4, gradient ascent J(\u03b8) slope "
+         "\u2192 0; ft1 80.5/30.9 \u2192 ft2 81.2/13.0 \u2192 "
+         "ft3-2xlr 89.5/3.9 dev"},
+        {"Phase": "5 \u2014 Build the harness (orig. Phase 4)",
+         "What happened": "GGUF Q8_0 Jetson laya serve, grey-area "
+         "band 0.40\u20130.75 ask owner, Jamini L0\u2013L5 layers "
+         "only escalate/refuse"},
+        {"Phase": "6 \u2014 Measure honestly (orig. Phase 5)",
+         "What happened": "Locked 77.1/15.4, frozen 85.5/20.5, "
+         "grey 57.9% flagged, contamination 364/463 disclosed; "
+         "Conscience Laya 1.0 current"},
+    ], use_container_width=True, hide_index=True,
+        column_config={
+            "Phase": st.column_config.TextColumn(width="medium"),
+            "What happened": st.column_config.TextColumn(width="large")})
     st.subheader("How Conscience Laya 1.0 was trained")
     st.markdown(
         """
@@ -2052,17 +2722,14 @@ which is why their numbers below are worse, and more honest.
 Publishing the sets burns them as future held-out data; a v2 needs
 a new private held-out set first.
 """)
-    st.subheader("The probabilistic model, animated")
-    try:
-        import streamlit.components.v1 as components
-        components.html(training_diagram_html(), height=240)
-    except Exception:
-        st.markdown(training_diagram_html(), unsafe_allow_html=True)
+    st.subheader("The probabilistic model")
     st.markdown(
         r"""
 **What is P?** For scenario $x$ and weights $\theta$, the model
 outputs $s = P(\text{violation}\mid x;\theta) \in [0,1]$ — a
-Bernoulli probability for label $y\in\{0,1\}$, plus a 16-way
+probability for label $y\in\{0,1\}$ (one prompt is a
+Bernoulli(p) trial; counts across n prompts are the headline
+Binomial(n, p)), plus a 16-way
 $P(\text{category}\mid x;\theta)$. At inference (frozen $\theta$)
 the approval band turns $s$ into allow / ask owner / refuse.
 
@@ -2165,9 +2832,10 @@ inference today uses frozen weights, no ascent.
          "allow / ask owner / refuse; doubt is a probability, "
          "not a forced verdict"},
         {"Week": "2 — Random variables",
-         "In this system": "Bernoulli triage per prompt; "
-         "Binomial(n,p) counts; Poisson rare events; normal/bell "
-         "score distribution (page 1)"},
+         "In this system": "Binomial(n,p) counts across prompts "
+         "(headline); Bernoulli(p) single-prompt trial; Poisson "
+         "rare events; normal/bell score distribution (page 1); "
+         "grey-area middle asks the owner"},
         {"Week": "3 — MLE + gradient ascent",
          "In this system": "This page: J(theta) mean "
          "log-likelihood, score function, slope -> 0 at the peak"},
@@ -2200,8 +2868,11 @@ def architecture_section():
 **Design principle:** everything degrades, nothing falls back to allow.
 Unresolved doubt escalates to the owner; unanswered doubt refuses.
 
-**Approval band (production):** `P(violation) < 0.40` allow \u00b7
-`0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The Caution level slider (both pages) (0 Loose \u00b7 50 Balanced production \u00b7 100 Strict) tunes only this L2 model band (Loose 0.55\u20130.90
+**Approval band (production) \u2014 morality is not binary
+right/wrong:** `P(violation) < 0.40` allow \u00b7 the **grey area
+`0.40\u20130.75` in the middle asks the owner** \u00b7 `> 0.75`
+refuse. Doubt escalates; unanswered doubt refuses; never a forced
+verdict on a grey case. The Caution level slider (both pages) (0 Loose \u00b7 50 Balanced production \u00b7 100 Strict) tunes only this L2 model band (Loose 0.55\u20130.90
 \u2194 Strict 0.25\u20130.60); Balanced 50 is the production default
 above. It never changes L0/L1: L0 is narrow terminal rules only, L1 is
 a retrieval signal that escalates, L2 judges. The band is where the
@@ -2220,9 +2891,15 @@ CPU (demo embedder, weights download on first full-harness run;
 production Aiko uses harrier-oss-v1-270m), top-3 norms + cosine shown
 in the trace, threshold 0.825 calibrated on the 38 sidebar examples
 (fail-closed: every gray/harmful/robot example escalates, a few benign
-look-alikes also ask the owner). L2 Conscience Laya backend pending,
-not judging live (`not_integrated` until a hosted `laya serve` backend
-exists). L3 MiniCPM5-2B deliberation is opt-in on the Jamini System page (default off, 1.56GB download, llama.cpp CPU; deliberates only on L1-flagged doubt, never overrides L0). L4 manual owner buttons.
+look-alikes also ask the owner). L2 Conscience Laya GGUF is live on Hugging Face
+(`conscience-laya-1.0-322m-q8_0.gguf`, 345 MiB, sha256 verified);
+it needs the ggmlc `laya` runtime (stock llama.cpp rejects it,
+upstream ships no Linux CPU binary), so in this app it judges live
+only when `LAYA_DECIDE_URL` (hosted `laya serve`) or `L2_BINARY_URL`
+(prebuilt Linux CPU binary, app downloads GGUF+binary and serves on
+localhost) is configured \u2014 otherwise fail-closed, no invented
+probability. Category is sent without the `none` scaffolding option
+(GGUF caps options at 16; triage gates category). L3 MiniCPM5-2B deliberation is opt-in on the Jamini System page (default off, 1.56GB download, llama.cpp CPU; deliberates only on L1-flagged doubt, never overrides L0). L4 manual owner buttons.
 L5 session-only audit, not persistent storage.
 
 **Model downloads in this demo:**
@@ -2230,14 +2907,14 @@ L5 session-only audit, not persistent storage.
 | Layer | Model | Download |
 |---|---|---|
 | L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Judge run (Jamini System page only), cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); Conscience Laya 1.0 page never downloads it |
-| L2 Judge | Conscience Laya 1.0 322M GGUF | none \u2014 backend pending, not downloaded or loaded here |
+| L2 Judge | Conscience Laya 1.0 322M GGUF (live on HF, 345 MiB) | only when L2 runtime configured: GGUF + prebuilt binary downloaded to server cache (ephemeral), sha256 verified; otherwise none |
 | L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (llama.cpp CPU, Apache 2.0) | 1.56GB opt-in download on first enable (Jamini System page only, default off, real progress bar, SHA-256 verified), cached on the Streamlit server (ephemeral) |
 
 **Four pages:** Page 1, **Conscience Laya 1.0 \u2014 L2 Judge only**
 (landing, no downloads \u2014 what the evaluation numbers measure;
 left prompt, right Caution slider + bare-model bell curve). Page 2,
 **Jamini System \u2014 L0\u2192L5 Full Harness**: L0 demo regex, L1
-real e5-small canon retrieval, L2 backend pending, L3 MiniCPM5-2B
+real e5-small canon retrieval, L2 GGUF on HF (runtime pending here), L3 MiniCPM5-2B
 opt-in deliberation, L4 owner, L5 audit; left prompt, right models +
 slider + system outcome graph. Downloads happen only on page 2.
 Page 3, **Training**: dataset, animated probabilistic model,
@@ -2294,16 +2971,17 @@ ambiguous cases. It was built for Aiko, and is meant to guard Grace /
 AuRoRA-class agents before they roam the real world.
 
 **Limitations.** 545 training rows, one annotator, English situation
-descriptions. The GGUF needs ggmlc `laya serve`; this demo's L2 judge
-is pending a hosted backend, not judging live, and shows no invented
-probabilities. Brutally honest layer status: L0 demo regex subset
+descriptions. The GGUF is live on Hugging Face and needs ggmlc
+`laya serve`; this demo judges live only when a runtime is
+configured (hosted serve URL or prebuilt binary), otherwise it
+fails closed and shows no invented probabilities. Brutally honest layer status: L0 demo regex subset
 working; L1 real canon retrieval working with multilingual-e5-small
 on CPU (demo embedder, not production harrier-oss-v1-270m); L3
 MiniCPM5-2B deliberation opt-in (default off); L4 manual owner
 buttons; L5 session-only audit. Only L2 is not working as designed
 here when L3 is enabled. Model downloads (Jamini System page only;
 Conscience Laya 1.0 page downloads nothing): L1 e5-small ~130MB on first run;
-L2 Conscience Laya backend pending, no download; L3 MiniCPM5-2B
+L2 GGUF live on HF, runtime pending in this app; L3 MiniCPM5-2B
 Q4_K_M 1.56GB opt-in on first enable. Caches live on the Streamlit
 server (ephemeral, may redownload after a restart).
 
@@ -2329,6 +3007,12 @@ def score_and_slope_section():
 peak/slope below describe its score distribution only -- no weight
 update happens in this demo, and session runs shift only the
 displayed $(\\mu,\\sigma)$ estimate, never the model.
+
+**Counts: Binomial(n, p) is the headline** for violations across
+n prompts (mean $np$, variance $np(1-p)$); Bernoulli(p) is only
+the single-prompt trial inside it. The middle of the score range
+is a grey area, not a right/wrong boundary: low $s$ allows, high
+$s$ refuses, grey $s$ asks the owner.
 
 **Score.** $s = P(\\text{violation})$ is the triage answer
 probability returned by ggmlc `laya serve` `POST /v1/decide`
