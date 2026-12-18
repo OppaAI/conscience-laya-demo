@@ -9,9 +9,22 @@ about/links merged into one page. Shared code lives in
 jamini_common.py; scenario, caution level, example filter and audit
 log are shared session state across pages.
 """
+import importlib
+
 import streamlit as st
 
 import jamini_common as jc
+
+# Streamlit Cloud hot-reloads this entrypoint on push but can keep the
+# previously imported jamini_common in sys.modules, so a new entrypoint
+# may run against a stale shared module (2026-12-17: Training crashed
+# on a missing training_sections while the landing still showed the
+# old peak/slope panel and Explanation still said "Three pages").
+# Reload the shared module whenever its version marker does not match;
+# bump _JC_VERSION together with MODULE_VERSION in jamini_common.py.
+_JC_VERSION = "four-pages-training-1"
+if getattr(jc, "MODULE_VERSION", None) != _JC_VERSION:
+    jc = importlib.reload(jc)
 
 
 def training_page():

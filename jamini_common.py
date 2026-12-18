@@ -1,4 +1,4 @@
-"""Jamini System — shared code for the two-page conscience demo.
+"""Jamini System — shared code for the four-page conscience demo.
 
 Page 1 (app.py, landing): Conscience Laya 1.0 — L2 Judge only.
 No downloads. Page 2 (pages/full_harness.py): Jamini System —
@@ -23,6 +23,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
+
+# Version marker checked by the entrypoints (app.py,
+# pages/full_harness.py): Streamlit Cloud hot-reloads the entrypoint
+# on push but can keep a previously imported copy of this module in
+# sys.modules, so entrypoints reload this module when the marker does
+# not match. Bump together with _JC_VERSION in both entrypoints
+# whenever this shared module changes.
+MODULE_VERSION = "four-pages-training-1"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
