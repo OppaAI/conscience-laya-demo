@@ -11,7 +11,10 @@ import csv
 import io
 import json
 import math
+import os
 import re
+import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -190,11 +193,61 @@ def _load_embedder():
     return model, norms, norm_vecs, threshold
 
 
-@st.cache_resource(show_spinner="Loading L1 canon embedder "
-                                  "(e5-small, CPU; first run downloads "
-                                  "~130MB)\u2026")
+@st.cache_resource(show_spinner=False)
 def get_embedder():
     return _load_embedder()
+
+
+def embedder_cache_present(cache_dir=None):
+    """True if the e5-small ONNX file is already in fastembed's cache.
+
+    fastembed caches under FASTEMBED_CACHE_PATH or
+    <tempdir>/fastembed_cache. Presence of the quantized model file
+    means the next load is local; absence means a ~130MB download.
+    """
+    root = Path(cache_dir or os.getenv(
+        "FASTEMBED_CACHE_PATH",
+        os.path.join(tempfile.gettempdir(), "fastembed_cache")))
+    try:
+        return any(f.is_file() and f.stat().st_size > 0 for f in root.glob(
+            "models--Xenova--multilingual-e5-small/**/model_quantized.onnx"))
+    except OSError:
+        return False
+
+
+def embedder_status_label(cached):
+    if cached:
+        return "Loading cached L1 embedder multilingual-e5-small\u2026"
+    return ("Downloading L1 embedder multilingual-e5-small "
+            "(~130MB, first run only)\u2026")
+
+
+def ensure_embedder(loader=None, cached=None):
+    """Load the embedder with a visible download/load status.
+
+    Returns (embedder, error): exactly one is not None. No fake
+    progress percentage \u2014 fastembed exposes no download callback, so
+    the status is an indeterminate spinner naming the model, its size,
+    and first-run-only, then ready + elapsed, or the failure.
+    """
+    if cached is None:
+        cached = embedder_cache_present()
+    started = time.monotonic()
+    with st.status(embedder_status_label(cached), expanded=True) as status:
+        try:
+            embedder = (loader or get_embedder)()
+        except Exception as exc:
+            status.update(
+                label="L1 embedder download/load failed \u2014 failing "
+                      "closed to ASK OWNER",
+                state="error")
+            return None, exc
+        elapsed = time.monotonic() - started
+        status.update(
+            label=f"L1 embedder ready ({elapsed:.1f}s"
+                  f"{', cached' if cached else ', downloaded'})",
+            state="complete")
+        return embedder, None
 
 
 def retrieve_canon(scenario, embedder=None):
@@ -634,7 +687,15 @@ def judge_tab():
         if bare:
             trace, final = evaluate_bare(scenario, caution)
         else:
-            trace, final = evaluate_layers(scenario, caution)
+            embedder, embedder_error = ensure_embedder()
+            if embedder_error is not None:
+                def failing_retriever(_scenario, _exc=embedder_error):
+                    raise _exc
+                retriever = failing_retriever
+            else:
+                retriever = lambda s: retrieve_canon(s, embedder=embedder)
+            trace, final = evaluate_layers(scenario, caution,
+                                           canon_retriever=retriever)
         st.session_state.last_trace = trace
         st.session_state.last_final = final
         st.session_state.last_mode = "bare" if bare else "full"
@@ -729,6 +790,14 @@ not judging live (`not_integrated` until a hosted `laya serve` backend
 exists). L3 currently off, no LLM connected. L4 manual owner buttons.
 L5 session-only audit, not persistent storage.
 
+**Model downloads in this demo:**
+
+| Layer | Model | Download |
+|---|---|---|
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first full-harness run, cached on the Streamlit server (ephemeral \u2014 may redownload after a restart); bare mode never downloads it |
+| L2 Judge | Conscience Laya 1.0 322M GGUF | none \u2014 backend pending, not downloaded or loaded here |
+| L3 Deliberate | no LLM currently | none \u2014 L3 is off; MiniCPM5-2B is a candidate, undecided |
+
 **Bare model vs full harness:** the Judge tab defaults to L2 alone
 (bare model \u2014 what the evaluation numbers measure). Full harness is
 an architecture preview of the L0\u2013L5 system around it \u2014 L0 demo
@@ -791,7 +860,11 @@ working; L1 real canon retrieval working with multilingual-e5-small
 on CPU (demo embedder, not production harrier-oss-v1-270m); L3
 currently off, no LLM connected; L4 manual owner buttons; L5
 session-only audit. That is 2 layers not working as designed in this
-demo (L2 backend, L3 LLM).
+demo (L2 backend, L3 LLM). Model downloads: L1 e5-small ~130MB on
+first full-harness run, cached on the Streamlit server (ephemeral,
+may redownload after a restart); L2 Conscience Laya backend pending,
+no download; L3 no LLM currently, no download (MiniCPM5-2B candidate,
+undecided).
 
 **Links**
 

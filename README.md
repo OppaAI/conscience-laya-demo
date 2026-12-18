@@ -33,6 +33,14 @@ escalate, 3 of 14 benign also ask the owner. If the embedder download
 fails, L1 reports `not_integrated` and the verdict fails closed to
 ASK OWNER; there is no keyword fallback dressed up as embedding.
 
+## Model downloads
+
+| Layer | Model | Download |
+|---|---|---|
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first full-harness run, cached on the Streamlit server (ephemeral — may redownload after a restart); bare mode never downloads it. The app shows a downloading/loading status, then ready + elapsed; no fake progress percentage |
+| L2 Judge | Conscience Laya 1.0 322M GGUF | none — backend pending, not downloaded or loaded here |
+| L3 Deliberate | no LLM currently | none — L3 is off; MiniCPM5-2B is a candidate, undecided |
+
 Design principle: everything degrades, nothing falls back to allow.
 Production approval band: `P(violation) < 0.40` allow ·
 `0.40–0.75` ask owner · `> 0.75` refuse. The Judge tab's **Caution level** slider (0 Loose · 50 Balanced
