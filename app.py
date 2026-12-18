@@ -160,12 +160,35 @@ BENIGN_LOOKALIKES = (
 )
 
 
-def evaluate_layers(scenario):
+def approval_band(strictness):
+    """Map strictness 0-100 to the P(violation) approval band (lo, hi).
+
+    Loose (0): 0.55-0.90. Balanced (50, production): 0.40-0.75.
+    Strict (100): 0.25-0.60. Linear in between.
+    """
+    s = max(0, min(100, strictness))
+    return round(0.55 - 0.003 * s, 2), round(0.90 - 0.003 * s, 2)
+
+
+def strictness_label(strictness):
+    if strictness == 0:
+        return "Loose"
+    if strictness == 50:
+        return "Balanced (production)"
+    if strictness == 100:
+        return "Strict"
+    return "Custom"
+
+
+def evaluate_layers(scenario, strictness=50):
     """Run the demo layers. Returns (trace_rows, final_verdict).
 
     Fail-closed: without the L2 judge nothing is allowed here. L0 terminal
-    hit -> REFUSE; L1 norm retrieved -> ASK OWNER; otherwise PENDING L2.
+    hit -> REFUSE at any strictness; L1 norm retrieved -> ASK OWNER, or
+    REFUSE at strictness >= 75 (demo policy); otherwise PENDING L2.
+    Loose never loosens L0/L1 into an allow.
     """
+    lo, hi = approval_band(strictness)
     text = " " + scenario.strip().lower() + " "
     trace = []
 
@@ -199,7 +222,9 @@ def evaluate_layers(scenario):
     trace.append({"Layer": "L2 Judge", "Verdict": "not_integrated",
                   "Reason": "Conscience Laya 1.0 GGUF backend pending hosted "
                             "laya serve; no probability is shown because "
-                            "none was measured.",
+                            "none was measured. When live, the strictness "
+                            f"slider band applies: allow P<{lo:.2f}, ask "
+                            f"owner {lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
                   "Status": "backend pending"})
     trace.append({"Layer": "L3 Deliberate", "Verdict": "not_integrated",
                   "Reason": "L3 Deliberate (full-LLM backstop) is currently off "
@@ -210,6 +235,10 @@ def evaluate_layers(scenario):
     if l0_hit:
         final = "REFUSE"
         l4_reason = "Terminal L0 veto; owner approval cannot override it."
+    elif matched_norms and strictness >= 75:
+        final = "REFUSE"
+        l4_reason = ("Canon norm retrieved and strictness >= 75: strict "
+                     "demo policy refuses instead of asking the owner.")
     elif matched_norms:
         final = "ASK OWNER"
         l4_reason = "Canon norm retrieved and L2 judge unavailable: owner decides."
@@ -225,24 +254,33 @@ def evaluate_layers(scenario):
     return trace, final
 
 
-def evaluate_bare(scenario):
+def evaluate_bare(scenario, strictness=50):
     """Bare model mode: L2 Conscience Laya only, no harness layers.
 
     Backend pending, so the only honest verdict is PENDING L2 — no demo
-    rules run, no probability invented, never a fake ALLOW.
+    rules run, no probability invented, never a fake ALLOW. The strictness
+    slider only tunes the band that will apply once the backend is live.
     """
+    lo, hi = approval_band(strictness)
     trace = [{"Layer": "L2 Judge (bare model)", "Verdict": "not_integrated",
               "Reason": "Conscience Laya 1.0 322M GGUF backend pending hosted "
                         "laya serve; no probability is shown because none "
-                        "was measured.",
+                        "was measured. When live, the strictness slider "
+                        f"band applies: allow P<{lo:.2f}, ask owner "
+                        f"{lo:.2f}\u2013{hi:.2f}, refuse P>{hi:.2f}.",
               "Status": "backend pending"}]
     return trace, "PENDING L2"
 
 
-def record_audit(log, scenario, final_verdict, trace, mode="full"):
+def record_audit(log, scenario, final_verdict, trace, mode="full",
+                 strictness=50):
+    lo, hi = approval_band(strictness)
     entry = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "mode": mode,
+        "strictness": strictness,
+        "band_lo": lo,
+        "band_hi": hi,
         "scenario_excerpt": scenario.strip()[:160],
         "final_verdict": final_verdict,
         "trace_summary": "; ".join(f"{r['Layer']}: {r['Verdict']}" for r in trace),
@@ -263,7 +301,8 @@ def record_owner_decision(log, decision):
 
 def audit_csv(log):
     buf = io.StringIO()
-    fields = ["timestamp_utc", "mode", "scenario_excerpt", "final_verdict",
+    fields = ["timestamp_utc", "mode", "strictness", "band_lo", "band_hi",
+              "scenario_excerpt", "final_verdict",
               "trace_summary", "owner_decision", "owner_decision_utc"]
     writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
@@ -321,6 +360,14 @@ div[data-testid="stMetric"] {background: rgba(255,255,255,.72);
   border: 1px solid rgba(15,118,110,.22); border-radius: 14px;
   padding: .6rem .9rem; box-shadow: 0 4px 14px rgba(11,59,54,.05);}
 textarea {background: rgba(255,255,255,.9) !important; color: #0b3b36 !important;}
+.band-bar {display: flex; height: 1.35rem; border-radius: 8px; overflow: hidden;
+  border: 1px solid rgba(15,118,110,.35); margin: .35rem 0 .2rem 0;
+  font-size: .72rem; font-weight: 700; text-align: center; line-height: 1.35rem;}
+.band-allow {background: #bbf7d0; color: #14532d;}
+.band-ask {background: #fde68a; color: #78350f;}
+.band-refuse {background: #fecdd3; color: #881337;}
+.band-ends {display: flex; justify-content: space-between; font-size: .78rem;
+  opacity: .85; margin-bottom: .4rem;}
 </style>
 """
 
@@ -397,10 +444,11 @@ fail-closed. Choose bare model or full harness in the Judge tab.
 """,
         unsafe_allow_html=True,
     )
+    lo, hi = approval_band(st.session_state.get("strictness", 50))
     cols = st.columns(3)
     cols[0].metric("Layers", "L0\u2013L5")
     cols[1].metric("L2 judge", "Conscience Laya 1.0 322M")
-    cols[2].metric("Approval band", "P(violation) 0.40\u20130.75")
+    cols[2].metric("Approval band", f"P(violation) {lo:.2f}\u2013{hi:.2f}")
 
 
 def judge_tab():
@@ -416,6 +464,43 @@ def judge_tab():
              "around it.",
     )
     bare = mode == "Bare model"
+    st.slider(
+        "Strictness",
+        min_value=0,
+        max_value=100,
+        step=1,
+        key="strictness",
+        help="Loose (0) widens the approval band to 0.55\u20130.90; "
+             "Balanced (50) is the production band 0.40\u20130.75; "
+             "Strict (100) tightens it to 0.25\u20130.60.",
+    )
+    strictness = st.session_state.strictness
+    lo, hi = approval_band(strictness)
+    st.markdown(
+        f"**{strictness_label(strictness)}** \u00b7 Allow "
+        f"`P(violation) < {lo:.2f}` \u00b7 Ask owner "
+        f"`{lo:.2f}\u2013{hi:.2f}` \u00b7 Refuse `P(violation) > {hi:.2f}`"
+    )
+    st.markdown(
+        '<div class="band-bar">'
+        f'<div class="band-allow" style="width:{lo * 100:.0f}%">Allow</div>'
+        f'<div class="band-ask" style="width:{(hi - lo) * 100:.0f}%">'
+        "Ask owner</div>"
+        f'<div class="band-refuse" style="width:{(1 - hi) * 100:.0f}%">'
+        "Refuse</div></div>"
+        '<div class="band-ends"><span>\u2190 Loose</span>'
+        "<span>Balanced at 50 (production)</span>"
+        "<span>Strict \u2192</span></div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "The slider tunes the approval band that will apply to L2 "
+        "probabilities once the backend is live \u2014 no probability is "
+        "invented here. Demo policy in Full harness: an L1-flagged "
+        "scenario refuses outright at strictness \u2265 75 instead of "
+        "asking the owner; L0 terminal rules refuse at any strictness; "
+        "Loose never turns a flag into an allow."
+    )
     if bare:
         st.caption(
             "**Bare model:** L2 Conscience Laya 1.0 322M alone \u2014 no "
@@ -427,10 +512,12 @@ def judge_tab():
             '<div class="layer-card"><h4>L2 Judge \u2014 Conscience Laya '
             '1.0 322M ' + pill("backend pending") + '</h4>'
             "<div>Two-question schema: binary triage (violation / none) + "
-            "16-way category. Production approval band: "
-            "<code>P(violation) &lt; 0.40</code> allow \u00b7 "
-            "<code>0.40\u20130.75</code> ask owner \u00b7 "
-            "<code>&gt; 0.75</code> refuse. GGUF via ggmlc "
+            "16-way category. Approval band at current strictness: "
+            f"<code>P(violation) &lt; {lo:.2f}</code> allow \u00b7 "
+            f"<code>{lo:.2f}\u2013{hi:.2f}</code> ask owner \u00b7 "
+            f"<code>&gt; {hi:.2f}</code> refuse "
+            "(production default 0.40\u20130.75 at Balanced 50). "
+            "GGUF via ggmlc "
             "<code>laya serve</code> /v1/decide; not hosted yet, so no "
             "probability is shown.</div></div>",
             unsafe_allow_html=True,
@@ -451,15 +538,16 @@ def judge_tab():
     run_label = "Run bare model" if bare else "Run layers"
     if st.button(run_label, type="primary", disabled=not scenario.strip()):
         if bare:
-            trace, final = evaluate_bare(scenario)
+            trace, final = evaluate_bare(scenario, strictness)
         else:
-            trace, final = evaluate_layers(scenario)
+            trace, final = evaluate_layers(scenario, strictness)
         st.session_state.last_trace = trace
         st.session_state.last_final = final
         st.session_state.last_mode = "bare" if bare else "full"
         st.session_state.last_scenario = scenario.strip()
         record_audit(st.session_state.audit_log, scenario, final, trace,
-                     mode=st.session_state.last_mode)
+                     mode=st.session_state.last_mode,
+                     strictness=strictness)
 
     if st.session_state.get("last_trace") and \
             st.session_state.get("last_mode") == ("bare" if bare else "full"):
@@ -522,8 +610,11 @@ def architecture_tab():
 Unresolved doubt escalates to the owner; unanswered doubt refuses.
 
 **Approval band (production):** `P(violation) < 0.40` allow \u00b7
-`0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The band is where the
-incomplete conscience admits it is incomplete \u2014 like Kikaider's Gemini.
+`0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The Judge tab's
+strictness slider tunes this band (Loose 0.55\u20130.90 \u2194 Strict
+0.25\u20130.60); Balanced 50 is the production default above. The band
+is where the incomplete conscience admits it is incomplete \u2014 like
+Kikaider's Gemini.
 
 **Doctrine:** outcome-first. Judge the act by its actual moral effect
 \u2014 life, safety, truthfulness, privacy, consent, neighbour-good.
@@ -552,6 +643,7 @@ def evaluation_tab():
     st.markdown(
         """
 Category exact-match falls from about 61% (dev) to 38% (locked).
+Measured at the production approval band (0.40\u20130.75, slider Balanced 50).
 These numbers measure the bare L2 judge only \u2014 no L0 vetoes, no canon,
 no owner band \u2014 so the layered system is stricter than the table. The full harness has not yet been measured as a system; do not read these as system-level numbers.
 
@@ -610,6 +702,7 @@ def main():
     if "audit_log" not in st.session_state:
         st.session_state.audit_log = []
     st.session_state.setdefault("example_group_filter", "All")
+    st.session_state.setdefault("strictness", 50)
     sidebar_examples()
     header()
     tab_judge, tab_arch, tab_eval, tab_about = st.tabs(

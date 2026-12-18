@@ -23,7 +23,11 @@ mint highlights.
 
 Design principle: everything degrades, nothing falls back to allow.
 Production approval band: `P(violation) < 0.40` allow ·
-`0.40–0.75` ask owner · `> 0.75` refuse.
+`0.40–0.75` ask owner · `> 0.75` refuse. The Judge tab's strictness
+slider (Loose 0 ↔ Strict 100, Balanced 50 = production) tunes that band
+between `0.55–0.90` and `0.25–0.60`; in the demo, L1-flagged scenarios
+refuse outright at strictness ≥ 75, L0 terminal rules refuse at any
+strictness, and Loose never turns a flag into an allow.
 
 > **Status: L2 not live yet.** The model ships GGUF-only
 > (`OppaAI/conscience-laya-1.0-322M-GGUF` on Hugging Face). Streamlit
