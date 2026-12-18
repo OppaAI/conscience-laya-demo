@@ -35,7 +35,7 @@ ASK OWNER; there is no keyword fallback dressed up as embedding.
 
 Design principle: everything degrades, nothing falls back to allow.
 Production approval band: `P(violation) < 0.40` allow ·
-`0.40–0.75` ask owner · `> 0.75` refuse. The Judge tab's **Caution** slider (0 Loose · 50 Balanced
+`0.40–0.75` ask owner · `> 0.75` refuse. The Judge tab's **Caution level** slider (0 Loose · 50 Balanced
 production · 100 Strict) tunes only that L2 model band between `0.55–0.90` and `0.25–0.60`; it never
 changes L0/L1 behaviour, L1-flagged scenarios ask the owner at any
 caution, L0 terminal rules refuse at any caution, and Loose

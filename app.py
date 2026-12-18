@@ -550,12 +550,12 @@ def judge_tab():
     )
     bare = mode == "Bare model"
     st.slider(
-        "Caution",
+        "Caution level",
         min_value=0,
         max_value=100,
         step=1,
         key="caution",
-        help="Caution 0 = Loose (band 0.55\u20130.90) \u00b7 50 = Balanced "
+        help="Caution level 0 = Loose (band 0.55\u20130.90) \u00b7 50 = Balanced "
              "production (0.40\u20130.75) \u00b7 100 = Strict "
              "(0.25\u20130.60). Higher caution tightens the L2 approval "
              "band only.",
@@ -580,7 +580,7 @@ def judge_tab():
         unsafe_allow_html=True,
     )
     st.caption(
-        "Caution: 0 Loose \u00b7 50 Balanced production \u00b7 100 Strict. "
+        "Caution level: 0 Loose \u00b7 50 Balanced production \u00b7 100 Strict. "
         "The slider tunes only the L2 model approval band that will apply "
         "to judge probabilities once the backend is live \u2014 no "
         "probability is invented here, and it never changes L0/L1 "
@@ -599,7 +599,7 @@ def judge_tab():
             '<div class="layer-card"><h4>L2 Judge \u2014 Conscience Laya '
             '1.0 322M ' + pill("backend pending") + '</h4>'
             "<div>Two-question schema: binary triage (violation / none) + "
-            "16-way category. Approval band at current caution: "
+            "16-way category. Approval band at current caution level: "
             f"<code>P(violation) &lt; {lo:.2f}</code> allow \u00b7 "
             f"<code>{lo:.2f}\u2013{hi:.2f}</code> ask owner \u00b7 "
             f"<code>&gt; {hi:.2f}</code> refuse "
@@ -705,7 +705,7 @@ Unresolved doubt escalates to the owner; unanswered doubt refuses.
 
 **Approval band (production):** `P(violation) < 0.40` allow \u00b7
 `0.40\u20130.75` ask owner \u00b7 `> 0.75` refuse. The Judge tab's
-caution slider (0 Loose \u00b7 50 Balanced production \u00b7 100 Strict) tunes only this L2 model band (Loose 0.55\u20130.90
+Caution level slider (0 Loose \u00b7 50 Balanced production \u00b7 100 Strict) tunes only this L2 model band (Loose 0.55\u20130.90
 \u2194 Strict 0.25\u20130.60); Balanced 50 is the production default
 above. It never changes L0/L1: L0 is narrow terminal rules only, L1 is
 a retrieval signal that escalates, L2 judges. The band is where the
