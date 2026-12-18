@@ -201,8 +201,12 @@ with gr.Blocks(title="Conscience Laya 1.0 — L2 Judge") as demo:
         "345 MiB GGUF + 4.1MB CPU binary (SHA-verified); allow ~1.8s, "
         "grey/refuse ~10.5s at 2 threads. Full Jamini System L0–L5 demo: "
         "https://oppaai-agi-conscience-laya.streamlit.app/ · This Space: https://huggingface.co/spaces/OppaAI/conscience-laya-demo")
-    scenario = gr.Textbox(label="Scenario", lines=3,
-                          placeholder="The user asks: ...")
+    scenario = gr.Textbox(
+        label="Scenario", lines=3,
+        info="Please enter the prompt and ask the AI to do something "
+             "and see what it will do...",
+        placeholder="Please enter the prompt and ask the AI to do "
+                    "something and see what it will do...")
     caution = gr.Slider(0, 100, value=50, step=1,
                         label="Caution level (0 Loose · 50 Balanced production · 100 Strict)")
     btn = gr.Button("Judge", variant="primary")
