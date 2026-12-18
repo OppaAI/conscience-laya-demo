@@ -926,28 +926,46 @@ section[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] > div {
   border-radius: 14px; border: 1px solid rgba(15,118,110,.35); margin: .6rem 0;
   background: rgba(204,251,241,.55); color: #083f3a;
   box-shadow: 0 4px 14px rgba(11,59,54,.06);}
-/* All buttons: teal background, white text. The descendant rule is
-   load-bearing: .stApp span/div above would otherwise paint the
-   button label dark teal on the teal background. */
-.stButton > button, .stDownloadButton > button {
+/* Main-area buttons only (Judge, owner, batch, downloads): teal
+   background, white text. The descendant rule is load-bearing:
+   .stApp span/div above would otherwise paint the button label
+   dark teal on the teal background. Sidebar example buttons keep
+   their light style below. */
+.stMain .stButton > button, .stMain .stDownloadButton > button {
   border: 1px solid #0f766e; background: #0f766e;
   color: #ffffff !important; border-radius: 10px;}
-.stButton > button *, .stDownloadButton > button * {
+.stMain .stButton > button *, .stMain .stDownloadButton > button * {
   color: #ffffff !important;}
-.stButton > button:hover, .stDownloadButton > button:hover {
+.stMain .stButton > button:hover, .stMain .stDownloadButton > button:hover {
   border-color: #115e59; background: #115e59; color: #ffffff !important;}
-.stButton > button:focus-visible, .stDownloadButton > button:focus-visible {
+.stMain .stButton > button:focus-visible,
+.stMain .stDownloadButton > button:focus-visible {
   outline: 3px solid rgba(15,118,110,.45); outline-offset: 2px;
   background: #115e59; color: #ffffff !important;}
-.stButton > button:active, .stDownloadButton > button:active {
+.stMain .stButton > button:active, .stMain .stDownloadButton > button:active {
   background: #0b4f4a; color: #ffffff !important;}
-.stButton > button[kind="primary"] {background: #0b6e63;
+.stMain .stButton > button[kind="primary"] {background: #0b6e63;
   border-color: #0b6e63; font-weight: 700;}
-.stButton > button[kind="primary"]:hover,
-.stButton > button[kind="primary"]:focus-visible {background: #09554d;}
-.stButton > button:disabled, .stDownloadButton > button:disabled {
+.stMain .stButton > button[kind="primary"]:hover,
+.stMain .stButton > button[kind="primary"]:focus-visible {background: #09554d;}
+.stMain .stButton > button:disabled, .stMain .stDownloadButton > button:disabled {
   background: #6b9a94; border-color: #6b9a94; color: #ffffff !important;
   opacity: .75;}
+/* Sidebar buttons (example prompts, Clear scenario): light
+   background, dark teal text, as before. */
+section[data-testid="stSidebar"] .stButton > button {
+  border: 1px solid rgba(15,118,110,.45);
+  background: rgba(255,255,255,.92);
+  color: #0b3b36 !important; border-radius: 10px;}
+section[data-testid="stSidebar"] .stButton > button * {
+  color: #0b3b36 !important;}
+section[data-testid="stSidebar"] .stButton > button:hover {
+  border-color: #0f766e; background: #ccfbf1; color: #0b3b36 !important;}
+section[data-testid="stSidebar"] .stButton > button:focus-visible {
+  outline: 3px solid rgba(15,118,110,.45); outline-offset: 2px;
+  background: #ccfbf1; color: #0b3b36 !important;}
+section[data-testid="stSidebar"] .stButton > button:active {
+  background: #99f6e4; color: #0b3b36 !important;}
 div[data-testid="stMetric"] {background: rgba(255,255,255,.72);
   border: 1px solid rgba(15,118,110,.22); border-radius: 14px;
   padding: .6rem .9rem; box-shadow: 0 4px 14px rgba(11,59,54,.05);}
