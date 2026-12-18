@@ -37,7 +37,9 @@ Production approval band: `P(violation) < 0.40` allow ·
 > ready to wire to the backend.
 
 Tabs: **Judge** (38 sidebar examples incl. Cantonese 廣東話 and Japanese
-日本語, layer trace, owner decision, audit log) · **Architecture** ·
+日本語; **Bare model** vs **Full harness** mode chooser — bare is L2
+alone, what the evaluation numbers measure, full is the L0–L5 layered
+system; layer trace, owner decision, audit log) · **Architecture** ·
 **Evaluation** · **About**.
 
 ## Links

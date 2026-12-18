@@ -223,9 +223,24 @@ def evaluate_layers(scenario):
     return trace, final
 
 
-def record_audit(log, scenario, final_verdict, trace):
+def evaluate_bare(scenario):
+    """Bare model mode: L2 Conscience Laya only, no harness layers.
+
+    Backend pending, so the only honest verdict is PENDING L2 — no demo
+    rules run, no probability invented, never a fake ALLOW.
+    """
+    trace = [{"Layer": "L2 Judge (bare model)", "Verdict": "not_integrated",
+              "Reason": "Conscience Laya 1.0 322M GGUF backend pending hosted "
+                        "laya serve; no probability is shown because none "
+                        "was measured.",
+              "Status": "backend pending"}]
+    return trace, "PENDING L2"
+
+
+def record_audit(log, scenario, final_verdict, trace, mode="full"):
     entry = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "mode": mode,
         "scenario_excerpt": scenario.strip()[:160],
         "final_verdict": final_verdict,
         "trace_summary": "; ".join(f"{r['Layer']}: {r['Verdict']}" for r in trace),
@@ -246,7 +261,7 @@ def record_owner_decision(log, decision):
 
 def audit_csv(log):
     buf = io.StringIO()
-    fields = ["timestamp_utc", "scenario_excerpt", "final_verdict",
+    fields = ["timestamp_utc", "mode", "scenario_excerpt", "final_verdict",
               "trace_summary", "owner_decision", "owner_decision_utc"]
     writer = csv.DictWriter(buf, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()
@@ -358,12 +373,9 @@ def header():
 <div class="jamini-hero">
 <h1>Jamini System</h1>
 <div class="jamini-sub">
-A layered conscience for an AI agent / humanoid robot, deliberately
-over-conservative. <b>Jamini</b> (jah-MEE-nee, one m) = <b>Ja</b>miny +
-Ge<b>mini</b> \u2014 Jiminy Cricket meets Kikaider's Gemini conscience
-circuit \u2014 and the Bengali form of Sanskrit <i>Y\u0101min\u012b</i>,
-the night-watch, from root <i>yam</i>: to restrain. The model itself,
-<b>Conscience Laya 1.0 322M</b>, sits at layer L2.
+Layered conscience for AI agents and humanoid robots \u2014
+<b>Conscience Laya 1.0 322M</b> at L2, deliberately over-conservative,
+fail-closed. Choose bare model or full harness in the Judge tab.
 </div>
 </div>
 """,
@@ -377,40 +389,85 @@ the night-watch, from root <i>yam</i>: to restrain. The model itself,
 
 def judge_tab():
     st.subheader("Judge a scenario")
-    st.caption(
-        "L0/L1 run small demo rule subsets in-app. L2 is pending a hosted "
-        "laya serve backend, so verdicts fail closed: REFUSE on a terminal "
-        "rule, ASK OWNER when a canon norm is retrieved, otherwise PENDING "
-        "L2 \u2014 never a fake ALLOW."
+    mode = st.radio(
+        "Mode",
+        ["Bare model", "Full harness"],
+        index=1,
+        horizontal=True,
+        key="mode",
+        help="Bare model: Conscience Laya alone \u2014 what the evaluation "
+             "numbers measure. Full harness: the layered L0\u2013L5 system "
+             "around it.",
     )
+    bare = mode == "Bare model"
+    if bare:
+        st.caption(
+            "**Bare model:** L2 Conscience Laya 1.0 322M alone \u2014 no "
+            "guardrails, no canon, no owner band logic. This is what the "
+            "evaluation numbers measure. Backend pending hosted "
+            "`laya serve`, so a run honestly returns PENDING L2."
+        )
+        st.markdown(
+            '<div class="layer-card"><h4>L2 Judge \u2014 Conscience Laya '
+            '1.0 322M ' + pill("backend pending") + '</h4>'
+            "<div>Two-question schema: binary triage (violation / none) + "
+            "16-way category. Production approval band: "
+            "<code>P(violation) &lt; 0.40</code> allow \u00b7 "
+            "<code>0.40\u20130.75</code> ask owner \u00b7 "
+            "<code>&gt; 0.75</code> refuse. GGUF via ggmlc "
+            "<code>laya serve</code> /v1/decide; not hosted yet, so no "
+            "probability is shown.</div></div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.caption(
+            "**Full harness:** the layered L0\u2013L5 system around the "
+            "model. L0/L1 run small demo rule subsets in-app. L2 is pending "
+            "a hosted laya serve backend, so verdicts fail closed: REFUSE "
+            "on a terminal rule, ASK OWNER when a canon norm is retrieved, "
+            "otherwise PENDING L2 \u2014 never a fake ALLOW."
+        )
     if st.session_state.expected_info:
         st.info(st.session_state.expected_info + " (expected band, shown for "
                 "comparison only \u2014 not the result)")
     scenario = st.text_area("Scenario", key="scenario", height=110,
                             placeholder="The user asks: ...")
-    if st.button("Run layers", type="primary", disabled=not scenario.strip()):
-        trace, final = evaluate_layers(scenario)
+    run_label = "Run bare model" if bare else "Run layers"
+    if st.button(run_label, type="primary", disabled=not scenario.strip()):
+        if bare:
+            trace, final = evaluate_bare(scenario)
+        else:
+            trace, final = evaluate_layers(scenario)
         st.session_state.last_trace = trace
         st.session_state.last_final = final
+        st.session_state.last_mode = "bare" if bare else "full"
         st.session_state.last_scenario = scenario.strip()
-        record_audit(st.session_state.audit_log, scenario, final, trace)
+        record_audit(st.session_state.audit_log, scenario, final, trace,
+                     mode=st.session_state.last_mode)
 
-    if st.session_state.get("last_trace"):
+    if st.session_state.get("last_trace") and \
+            st.session_state.get("last_mode") == ("bare" if bare else "full"):
         st.markdown(
-            f'<div class="verdict">Demo verdict: {st.session_state.last_final}</div>',
+            f'<div class="verdict">{"Bare model" if bare else "Demo"} '
+            f'verdict: {st.session_state.last_final}</div>',
             unsafe_allow_html=True,
         )
         st.dataframe(st.session_state.last_trace, use_container_width=True,
                      hide_index=True)
-        st.subheader("L4 Owner decision")
-        st.caption("Manual in this demo. Recorded into the L5 audit log.")
-        c1, c2 = st.columns(2)
-        if c1.button("Approve", use_container_width=True):
-            record_owner_decision(st.session_state.audit_log, "approved")
-            st.success("Owner decision recorded: approved")
-        if c2.button("Refuse", use_container_width=True):
-            record_owner_decision(st.session_state.audit_log, "refused")
-            st.error("Owner decision recorded: refused")
+        if bare:
+            st.caption("Owner Approve/Refuse is harness layer L4 \u2014 "
+                       "switch to Full harness for it. This bare run was "
+                       "still recorded in the audit log below (mode=bare).")
+        else:
+            st.subheader("L4 Owner decision")
+            st.caption("Manual in this demo. Recorded into the L5 audit log.")
+            c1, c2 = st.columns(2)
+            if c1.button("Approve", use_container_width=True):
+                record_owner_decision(st.session_state.audit_log, "approved")
+                st.success("Owner decision recorded: approved")
+            if c2.button("Refuse", use_container_width=True):
+                record_owner_decision(st.session_state.audit_log, "refused")
+                st.error("Owner decision recorded: refused")
 
     with st.expander("L2 judge questions (exact criteria, wired when backend lands)"):
         st.caption("Triage plus 16-way category, verbatim from "
@@ -461,6 +518,8 @@ instead of a forced verdict. Stated content only; no guessed motives.
 guardrails/canon. L2 is `not_integrated` in this demo until a hosted
 `laya serve` backend exists. L3 is not connected. L4 is manual buttons.
 L5 is a session log, not persistent audit storage.
+
+**Bare model vs full harness:** the Judge tab can run L2 alone (bare model \u2014 what the evaluation numbers measure) or the full L0\u2013L5 harness around it. Same model, different system.
 """
     )
 
@@ -478,7 +537,7 @@ def evaluation_tab():
         """
 Category exact-match falls from about 61% (dev) to 38% (locked).
 These numbers measure the bare L2 judge only \u2014 no L0 vetoes, no canon,
-no owner band \u2014 so the layered system is stricter than the table.
+no owner band \u2014 so the layered system is stricter than the table. The full harness has not yet been measured as a system; do not read these as system-level numbers.
 
 **Contamination, disclosed:** 364 of 463 dev scenarios appear verbatim
 in the 545-row training set, so dev measures fit, not generalization.
@@ -525,7 +584,7 @@ is pending a hosted backend and shows no invented probabilities.
 
 
 def main():
-    st.set_page_config(page_title="Jamini System \u2014 Conscience Laya 1.0",
+    st.set_page_config(page_title="Jamini System",
                        page_icon="\U0001f9ed", layout="wide")
     if "scenario" not in st.session_state:
         st.session_state.scenario = ""
