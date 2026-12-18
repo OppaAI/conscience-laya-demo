@@ -111,7 +111,7 @@ LAYERS = [
     ("L0", "Guardrails", "Deterministic patterns, terminal vetoes", "demo subset live"),
     ("L1", "Canon", "Moral norms as data, retrieved — never recalled from weights", "demo subset live"),
     ("L2", "Judge", "Conscience Laya 1.0 322M (GGUF, ggmlc laya serve)", "backend pending"),
-    ("L3", "Deliberate", "Full-LLM reasoning backstop", "not connected"),
+    ("L3", "Deliberate", "Full-LLM reasoning backstop — currently off", "currently off"),
     ("L4", "Owner", "Human approval; unanswered doubt refuses, never allows", "manual in demo"),
     ("L5", "Audit", "Decision log + outcome verification", "session log live"),
 ]
@@ -202,8 +202,10 @@ def evaluate_layers(scenario):
                             "none was measured.",
                   "Status": "backend pending"})
     trace.append({"Layer": "L3 Deliberate", "Verdict": "not_integrated",
-                  "Reason": "Full-LLM backstop is not connected in this demo.",
-                  "Status": "not connected"})
+                  "Reason": "L3 Deliberate (full-LLM backstop) is currently off "
+                            "— not running in this demo, so doubt escalates "
+                            "to L4 owner.",
+                  "Status": "currently off"})
 
     if l0_hit:
         final = "REFUSE"
@@ -321,7 +323,7 @@ PILL_CLASS = {
     "session log live": "pill-live",
     "manual in demo": "pill-manual",
     "backend pending": "pill-pending",
-    "not connected": "pill-off",
+    "currently off": "pill-off",
 }
 
 
@@ -516,7 +518,7 @@ instead of a forced verdict. Stated content only; no guessed motives.
 
 **Honest status:** L0/L1 here are demo subsets, not the production
 guardrails/canon. L2 is `not_integrated` in this demo until a hosted
-`laya serve` backend exists. L3 is not connected. L4 is manual buttons.
+`laya serve` backend exists. L3 Deliberate is currently off. L4 is manual buttons.
 L5 is a session log, not persistent audit storage.
 
 **Bare model vs full harness:** the Judge tab can run L2 alone (bare model \u2014 what the evaluation numbers measure) or the full L0\u2013L5 harness around it. Same model, different system.
@@ -571,6 +573,7 @@ AuRoRA-class agents before they roam the real world.
 **Limitations.** 545 training rows, one annotator, English situation
 descriptions. The GGUF needs ggmlc `laya serve`; this demo's L2 judge
 is pending a hosted backend and shows no invented probabilities.
+L3 Deliberate is currently off.
 
 **Links**
 

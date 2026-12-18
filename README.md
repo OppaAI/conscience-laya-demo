@@ -17,7 +17,7 @@ mint highlights.
 | L0 Guardrails | Deterministic patterns, terminal vetoes | demo subset live |
 | L1 Canon | Moral norms as data, retrieved | demo subset live |
 | L2 Judge | Conscience Laya 1.0 322M (GGUF, ggmlc `laya serve`) | backend pending |
-| L3 Deliberate | Full-LLM reasoning backstop | not connected |
+| L3 Deliberate | Full-LLM reasoning backstop | currently off |
 | L4 Owner | Human approval; unanswered doubt refuses | manual buttons |
 | L5 Audit | Decision log + outcome verification | session log, JSON/CSV download |
 
