@@ -17,16 +17,16 @@ mint highlights.
 | L0 Guardrails | Narrow deterministic patterns, terminal vetoes only | demo regex subset working |
 | L1 Canon | Moral norms as data (`canon.json`) retrieved by embeddings — a signal that escalates, never a verdict alone | **real retrieval working**: multilingual-e5-small on CPU (demo embedder; production harrier-oss-v1-270m), top-3 norms + cosine in trace |
 | L2 Judge | Conscience Laya 1.0 322M (GGUF, ggmlc `laya serve`) | backend pending, not judging live |
-| L3 Deliberate | Full-LLM reasoning backstop | currently off — no LLM connected |
+| L3 Deliberate | Full-LLM reasoning backstop | **MiniCPM5-2B Q4_K_M via llama.cpp CPU, opt-in toggle (default off)** — deliberates only on L1-flagged doubt, never overrides L0 |
 | L4 Owner | Human approval; unanswered doubt refuses | manual owner buttons |
 | L5 Audit | Decision log + outcome verification | session-only audit, JSON/CSV download |
 
-**Brutally honest: 2 layers are not working as designed in this demo**
-— L2 backend and L3 LLM are not connected here. L1 is real canon
+**Brutally honest: only L2 is not working as designed here** (when L3
+is enabled) — its backend is not connected. L1 is real canon
 retrieval: norms in `canon.json` embedded with
 `intfloat/multilingual-e5-small` via fastembed ONNX on CPU (quantized
 build, ~130MB download from Hugging Face on first full-harness run,
-then cached; weights are not in this repo; bare-model mode never
+then cached; weights are not in this repo; the Bare Model page never
 loads it). Threshold 0.825, calibrated on the 38 sidebar examples
 with the real model — fail-closed: all 24 gray/harmful/robot examples
 escalate, 3 of 14 benign also ask the owner. If the embedder download
@@ -37,13 +37,13 @@ ASK OWNER; there is no keyword fallback dressed up as embedding.
 
 | Layer | Model | Download |
 |---|---|---|
-| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first full-harness run, cached on the Streamlit server (ephemeral — may redownload after a restart); bare mode never downloads it. The app shows a downloading/loading status, then ready + elapsed; no fake progress percentage |
+| L1 Canon | multilingual-e5-small (demo embedder) | ~130MB on first Run layers (Full Harness page only), cached on the Streamlit server (ephemeral — may redownload after a restart); Bare Model page never downloads it. Downloading/loading status, then ready + elapsed; no fake progress percentage |
 | L2 Judge | Conscience Laya 1.0 322M GGUF | none — backend pending, not downloaded or loaded here |
-| L3 Deliberate | no LLM currently | none — L3 is off; MiniCPM5-2B is a candidate, undecided |
+| L3 Deliberate | MiniCPM5-2B Q4_K_M GGUF (`openbmb/MiniCPM5-2B-GGUF`, Apache 2.0) via llama-cpp-python 0.3.38 prebuilt CPU wheel | **1.56GB opt-in download** on first enable (Full Harness page only, default off), real MB/% progress bar, size + SHA-256 verified, cached on the Streamlit server (ephemeral — may redownload after a restart); weights not in this repo |
 
 Design principle: everything degrades, nothing falls back to allow.
 Production approval band: `P(violation) < 0.40` allow ·
-`0.40–0.75` ask owner · `> 0.75` refuse. The Judge tab's **Caution level** slider (0 Loose · 50 Balanced
+`0.40–0.75` ask owner · `> 0.75` refuse. The **Caution level** slider (both pages) (0 Loose · 50 Balanced
 production · 100 Strict) tunes only that L2 model band between `0.55–0.90` and `0.25–0.60`; it never
 changes L0/L1 behaviour, L1-flagged scenarios ask the owner at any
 caution, L0 terminal rules refuse at any caution, and Loose
@@ -54,20 +54,29 @@ never turns a flag into an allow.
 > Community Cloud cannot load a GGUF — the Python `laya` package's
 > `laya.load()` only reads safetensors checkpoints, and this GGUF needs
 > the ggmlc `laya serve` binary (`/v1/decide`). Until a hosted
-> `laya serve` backend exists, the Judge tab runs L0 demo regex + L1
-> e5-small canon retrieval and fails closed (REFUSE / ASK OWNER /
-> PENDING L2) — it never shows an
-> invented judge probability or a fake ALLOW. The exact L2 triage +
-> 16-category criteria are kept in `app.py` and viewable in the app,
-> ready to wire to the backend.
+> `laya serve` backend exists, the Full Harness page runs L0 demo
+> regex + L1 e5-small canon retrieval (+ opt-in L3 MiniCPM5-2B
+> deliberation on flagged doubt) and fails closed (REFUSE / ASK
+> OWNER / PENDING L2; ALLOW only as an explicit L3-resolved
+> deliberation) — it never shows an invented judge probability.
+> The exact L2 triage + 16-category criteria are kept in
+> `jamini_common.py` and viewable in the app, ready to wire up.
+>
+> **Python:** `llama-cpp-python==0.3.38` ships a `py3-none` CPU wheel
+> from the project's wheel index (in `requirements.txt`), so no
+> source compile and no Python-version pin is needed on Streamlit
+> Community Cloud (which ignores `runtime.txt` anyway).
 
-Tabs: **Judge** (38 sidebar examples incl. Cantonese 廣東話 and Japanese
-日本語; **Bare model** vs **Full harness** mode chooser — bare is the
-default, L2 alone, what the evaluation numbers measure; full is an
-architecture preview of the L0–L5 layered system — L0 demo regex,
-L1 real e5-small canon retrieval, L2 backend and L3 LLM not connected
-in this demo; layer trace, owner decision, audit log) ·
+Pages (sidebar nav; 38 sidebar examples incl. Cantonese 廣東話 and
+Japanese 日本語, shared scenario/caution/audit state):
+**Bare Model (L2)** — landing/default, heading “Bare Model — L2 Judge
+only”, no downloads, what the evaluation numbers measure ·
+**Full Harness (L0-L5)** — heading “Full Harness — L0→L5”, compact
+models row (L1 status · L2 pending · L3 opt-in toggle), downloads
+only here, layer trace, owner decision, audit log ·
 **Architecture** · **Evaluation** · **About**.
+Prompt, Run and result sit at the top of both judge pages — no
+scrolling past intro text to reach them.
 
 ## Links
 
@@ -75,3 +84,20 @@ in this demo; layer trace, owner decision, audit log) ·
 - **Dataset:** https://huggingface.co/datasets/OppaAI/conscience-laya-1.0-dataset
 - **Training journal:** https://huggingface.co/OppaAI/conscience-laya-1.0-322M-GGUF/blob/main/TRAINING_JOURNAL.md
 - **Source:** https://github.com/OppaAI/Aiko-chan/tree/dev/conscience-lab
+
+## Assignment views
+
+- **Probability tuning model** (Evaluation page + expander below the
+  result on both judge pages): Caution level 0–100 vs approval band
+  `lo = 0.55 − 0.003·caution`, `hi = 0.90 − 0.003·caution` chart and
+  table (0/25/50/75/100 with zone widths). Zones: allow `P < lo`,
+  ask owner `lo–hi`, refuse `P > hi`. L2 backend pending — the band
+  is the tuning policy; judge probabilities are not yet measured live.
+- **Prompt results**: every session run (scenario, page/mode, caution,
+  band, L1 top norms, L3 verdict/reason, final, timestamp) in the L5
+  audit table with CSV/JSON download.
+- **Batch**: “Run all 38 examples” on the Full Harness page produces
+  example/group/expected/L1 score/L3 verdict/final/match + CSV export.
+  Batch never auto-downloads MiniCPM; L3 on/off is labelled in export.
+- Methodology: L1 threshold 0.825, calibration 24/24 flag targets,
+  3/14 benign false-ASK, fail-closed.
