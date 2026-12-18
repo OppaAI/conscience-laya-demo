@@ -1,5 +1,5 @@
 ---
-title: Conscience Laya 1.0 L2 Judge
+title: Jamini System Conscience Laya 1.0
 emoji: 🧭
 colorFrom: green
 colorTo: green
@@ -11,7 +11,18 @@ models:
   - OppaAI/conscience-laya-1.0-322M-GGUF
 ---
 
-# Conscience Laya 1.0 — L2 Judge (lite Gradio demo)
+# Jamini System — Conscience Laya 1.0 (full Gradio demo)
+
+Full parity with the Streamlit demo: tabs Conscience Laya 1.0 (L2) /
+Jamini System (L0–L5) / Training / Explanation, 38 examples incl.
+Cantonese/Japanese, Caution level, fixed bell + bare-vs-system graphs,
+L0 terminal patterns, L1 e5-small canon, L2 live CPU judge, L3
+MiniCPM5-2B opt-in, L4 owner, L5 audit CSV/JSON, batch-38,
+probability/binomial tables, Training Phase 1–6 animation.
+
+Memory-conscious: nothing loads at startup; models download/load
+lazily on first use and cache on disk; L3 deliberates in a
+subprocess that exits after each verdict, returning its RAM.
 
 Deliberately over-conservative conscience layer for an AI agent /
 humanoid robot. Morality is not binary right/wrong: low
@@ -32,7 +43,7 @@ visitor) for no speed gain. Runtime failure fails closed; no
 probability is invented, never a fake ALLOW.
 
 This Space: https://huggingface.co/spaces/OppaAI/conscience-laya-demo
-Full Jamini System L0–L5 demo (Streamlit):
+Streamlit version:
 https://oppaai-agi-conscience-laya.streamlit.app/
 Source: https://github.com/OppaAI/conscience-laya-demo (`gradio/`)
 Dataset: https://huggingface.co/datasets/OppaAI/conscience-laya-1.0-dataset
