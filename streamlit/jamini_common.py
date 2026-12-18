@@ -34,7 +34,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-story-l2-5"
+MODULE_VERSION = "training-pai-concepts-l2-6"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -2273,6 +2273,9 @@ html,body{margin:0;padding:0;background:transparent}
 .orig{font-size:11px;color:#5b7a74;font-weight:600;margin-top:3px}
 .phase-title{font-size:clamp(22px,2.7vw,32px);font-weight:850;line-height:1.08;margin:10px 0 10px}
 .phase-desc{font-size:14.5px;line-height:1.55;color:#274b45;min-height:112px}
+.concept{margin-top:12px;font-size:12.5px;color:#115e59;background:#f0fdfa;
+ border:1px dashed rgba(15,118,110,.5);border-radius:10px;padding:6px 10px;line-height:1.5}
+.concept b{letter-spacing:.14em;text-transform:uppercase;font-size:10px;margin-right:7px;color:#0f766e}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .chip{font-size:11.5px;font-weight:700;background:#e6f7f0;border:1px solid rgba(15,118,110,.3);
  color:#115e59;border-radius:999px;padding:4px 9px}
@@ -2340,6 +2343,13 @@ html,body{margin:0;padding:0;background:transparent}
 .hill svg{width:100%;height:104px;display:block}
 .hill-label{font-size:11px;color:#5b7a74;text-align:center}
 .timeline{margin-top:14px}
+.scrub-wrap{position:relative}
+.ticks span{position:absolute;top:6px;width:2px;height:8px;background:rgba(15,118,110,.5);border-radius:1px}
+.ticks span:nth-child(1){left:16.66%}
+.ticks span:nth-child(2){left:33.33%}
+.ticks span:nth-child(3){left:50%}
+.ticks span:nth-child(4){left:66.66%}
+.ticks span:nth-child(5){left:83.33%}
 input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
 .dots{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:2px}
 .dot{border-radius:12px;padding:7px 4px 6px;text-align:center;line-height:1.2}
@@ -2383,6 +2393,7 @@ input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
     <div class="orig" id="phaseOrig">Originally Phase 0</div>
     <div class="phase-title" id="phaseTitle">Freeze the policy</div>
     <div class="phase-desc" id="phaseDesc"></div>
+    <div class="concept" id="phaseConcept"></div>
     <div class="chips" id="phaseChips"></div>
    </div>
   </section>
@@ -2431,6 +2442,8 @@ input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
      <path d="M12,92 C90,90 130,38 190,24 C230,15 265,13 290,12" fill="none" stroke="#0f766e" stroke-width="3"/>
      <line x1="12" y1="12" x2="290" y2="12" stroke="#7c3aed" stroke-dasharray="5 4" stroke-width="1.6"/>
      <text x="232" y="8" font-size="10" fill="#7c3aed" font-weight="700">peak J(&#952;)</text>
+     <text x="200" y="101" font-size="9.5" fill="#5b7a74" text-anchor="middle">model update &#952; &#8594;</text>
+     <text x="7" y="52" font-size="9.5" fill="#5b7a74" text-anchor="middle" transform="rotate(-90 7 52)">J(&#952;) &#8594;</text>
      <circle id="hillDot" cx="14" cy="92" r="6" fill="#b91c1c" stroke="#fff" stroke-width="2"/>
     </svg>
     <div class="hill-label" id="hillLabel">Gradient ascent: slope dJ/d&#952; &#8594; 0 at the peak</div>
@@ -2438,8 +2451,11 @@ input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
   </section>
  </div>
  <div class="timeline">
-  <input id="scrubber" type="range" min="0" max="2100" value="0" step="1"
-   aria-label="Scrub through training phases 1 to 6">
+  <div class="scrub-wrap">
+   <input id="scrubber" type="range" min="0" max="2100" value="0" step="1"
+    aria-label="Scrub through training phases 1 to 6">
+   <div class="ticks" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+  </div>
   <div class="dots" id="dots" role="group" aria-label="Jump to a training phase"></div>
  </div>
  <div class="sr-only" aria-live="polite" id="liveRegion"></div>
@@ -2452,36 +2468,42 @@ var PHASES=[
  {title:"Freeze the policy",orig:"Originally Phase 0",
   desc:"Before any model: 16 refusal categories and an outcome-first doctrine — judge the act by its moral effect, stated content only. Dev 463 / locked 100 split frozen, benign look-alikes and a 38-row grey-area set where the right answer is \u201Cask the owner\u201D, not right/wrong.",
   chips:["16 categories","Outcome-first","Dev 463 · Locked 100","Grey set 38"],
+  concept:"Decision theory — fix the label space, the loss, and the <i>ask the owner</i> action before any model exists.",
   orb:"Policy first",sub:"16 categories · doctrine",
   caption:"The conscience is specified as data and doctrine before it is a model.",
   context:"No model measured yet — judgment rules first."},
  {title:"Screen the base model",orig:"Originally Phase 1",
   desc:"Vanilla laya-multilingual (322M) measured zero-shot on dev: it catches only 59.8% of harmful prompts and false-flags 45.4% of benign ones. A threshold sweep finds no cutoff that fixes both — calibration alone cannot rescue it.",
   chips:["laya-multilingual 322M","Recall 59.8%","Benign FP 45.4%","No cutoff works"],
+  concept:"Statistical estimation — recall and FP are estimates of p; no threshold separates these classes, so the gap is knowledge, not calibration.",
   orb:"Base model",sub:"322M base",
   caption:"Grey, untrained for this doctrine: recall and false-positives fail together.",
   context:"Dev 463, vanilla base, zero-shot."},
  {title:"Bake-off — skipped",orig:"Originally Phase 2",
   desc:"The plan: 2–3 finalists on the Jetson, latency/RAM measured, benign FP \u2264 2–3% gate. Reality: the only candidate screened failed the gate by an order of magnitude, so there was no finalist to bake off. Straight to training on the measured gap.",
   chips:["Planned: 2–3 finalists","Gate: FP \u2264 2–3%","Vanilla FP 45.4%","Skipped, honestly"],
+  concept:"Hypothesis testing — a pre-registered acceptance gate (benign FP ≤ 2–3%) failed by an order of magnitude; the branch was skipped, not hidden.",
   orb:"No finalist",sub:"gate failed",
   caption:"Phase 2 existed in the plan and was skipped in execution — recorded, not hidden.",
   context:"Dev 463, vanilla base — far above the FP gate."},
  {title:"Train on the gap",orig:"Originally Phase 3",
   desc:"545 labelled rows (289 none / 256 violation) teach the doctrine: custom layaft RLCD full fine-tune, 8 epochs, LR encoder 5e-5 / head 2e-4. Gradient ascent climbs J(\u03b8)=mean log P(y|x;\u03b8), slope \u2192 0 at the peak. ft1 \u2192 ft2 \u2192 ft3-2xlr.",
   chips:["Dataset 545","RLCD full FT · 8 epochs","LR 5e-5 / 2e-4","ft3-2xlr champion"],
+  concept:"Maximum likelihood &amp; gradient ascent — climb J(θ)=mean log P(y|x;θ) until the slope → 0; RLCD adds a REINFORCE-style proper-scoring reward on noisy samples.",
   orb:"Training \u03b8",sub:"J(\u03b8) climbing",
   caption:"Dataset particles in, weights move: the core turns from grey base to teal conscience.",
   context:"Dev 463 checkpoints: ft1 \u2192 ft2 \u2192 ft3-2xlr."},
  {title:"Build the harness",orig:"Originally Phase 4",
   desc:"Champion ships as GGUF Q8_0 on the Jetson via laya serve. Around it, Jamini L0–L5: guardrails, canon, judge, deliberate, owner, audit. The approval band P 0.40–0.75 is the grey area — doubt escalates to the owner, unanswered doubt refuses. Layers only escalate or refuse, never create an allow.",
   chips:["GGUF Q8_0 · Jetson","Band 0.40–0.75 grey","Jamini L0–L5","Fail-closed"],
+  concept:"Calibration &amp; deployment — the approval band maps a calibrated P to allow / ask / refuse; layers are fail-closed and can only escalate.",
   orb:"Conscience Laya",sub:"GGUF Q8_0",
   caption:"The trained judge takes its seat at L2, inside layers that can only get stricter.",
   context:"Dev 463, champion ft3-2xlr at the production band."},
  {title:"Measure honestly",orig:"Originally Phase 5",
   desc:"Sealed sets tell the truth dev cannot: locked 77.1% recall / 15.4% FP, frozen 85.5% / 20.5%, grey-area 57.9% flagged to the owner by design. Contamination disclosed — 364 of 463 dev rows are in training. This is Conscience Laya 1.0: incomplete, over-conservative, layered.",
   chips:["Locked 77.1 / 15.4","Frozen 85.5 / 20.5","Grey 57.9% flagged","364/463 disclosed"],
+  concept:"Model evaluation — sealed held-out sets, contamination disclosed, per-set honesty; dev measures fit, locked/frozen measure generalization.",
   orb:"Conscience Laya 1.0",sub:"322M · current model",
   caption:"Current model: measured on data it never trained on, limits stated in public.",
   context:"Locked test 100, sealed until the end."}
@@ -2559,6 +2581,7 @@ function render(){
   $("phaseOrig").textContent=ph.orig+" · renumbered";
   $("phaseTitle").textContent=ph.title;
   $("phaseDesc").textContent=ph.desc;
+  $("phaseConcept").innerHTML="<b>PAI concept</b>"+ph.concept;
   $("phaseChips").innerHTML=ph.chips.map(function(c){
    var cls=/45\.4|Skipped|disclosed/.test(c)?"chip warn":"chip";
    return '<span class="'+cls+'">'+c+"</span>";}).join("");
@@ -2714,32 +2737,45 @@ def training_sections():
         {"Phase": "1 \u2014 Freeze the policy (orig. Phase 0)",
          "What happened": "16 categories, outcome-first doctrine, "
          "dev 463 / locked 100 split, benign look-alikes, grey-area "
-         "set 38 (answer: ask owner, not right/wrong)"},
+         "set 38 (answer: ask owner, not right/wrong)",
+         "PAI concept": "Decision theory: label space, loss and "
+         "the ask-the-owner action fixed before modeling"},
         {"Phase": "2 \u2014 Screen the base (orig. Phase 1)",
          "What happened": "Vanilla laya-multilingual 322M: 59.8% "
          "recall / 45.4% benign FP on dev; threshold sweep, no "
-         "cutoff works"},
+         "cutoff works",
+         "PAI concept": "Statistical estimation: recall/FP as "
+         "estimates of p; knowledge gap, not calibration"},
         {"Phase": "3 \u2014 Bake-off skipped (orig. Phase 2)",
          "What happened": "Planned 2\u20133 Jetson finalists, FP "
          "\u2264 2\u20133% gate; only candidate screened failed, "
-         "straight to training"},
+         "straight to training",
+         "PAI concept": "Hypothesis testing: pre-registered gate "
+         "failed; the branch was skipped, not hidden"},
         {"Phase": "4 \u2014 Train on the gap (orig. Phase 3)",
          "What happened": "Dataset 545 (289/256), layaft RLCD full "
          "FT 8 epochs LR 5e-5/2e-4, gradient ascent J(\u03b8) slope "
          "\u2192 0; ft1 80.5/30.9 \u2192 ft2 81.2/13.0 \u2192 "
-         "ft3-2xlr 89.5/3.9 dev"},
+         "ft3-2xlr 89.5/3.9 dev",
+         "PAI concept": "MLE & gradient ascent on mean "
+         "log-likelihood; RLCD = REINFORCE with proper scoring"},
         {"Phase": "5 \u2014 Build the harness (orig. Phase 4)",
          "What happened": "GGUF Q8_0 Jetson laya serve, grey-area "
          "band 0.40\u20130.75 ask owner, Jamini L0\u2013L5 layers "
-         "only escalate/refuse"},
+         "only escalate/refuse",
+         "PAI concept": "Calibration & deployment: the band maps "
+         "P to allow/ask/refuse; fail-closed layers"},
         {"Phase": "6 \u2014 Measure honestly (orig. Phase 5)",
          "What happened": "Locked 77.1/15.4, frozen 85.5/20.5, "
          "grey 57.9% flagged, contamination 364/463 disclosed; "
-         "Conscience Laya 1.0 current"},
+         "Conscience Laya 1.0 current",
+         "PAI concept": "Model evaluation: sealed held-out sets, "
+         "contamination disclosed; dev \u2260 generalization"},
     ], use_container_width=True, hide_index=True,
         column_config={
             "Phase": st.column_config.TextColumn(width="medium"),
-            "What happened": st.column_config.TextColumn(width="large")})
+            "What happened": st.column_config.TextColumn(width="large"),
+            "PAI concept": st.column_config.TextColumn(width="medium")})
     st.subheader("How Conscience Laya 1.0 was trained")
     st.markdown(
         """
