@@ -1,0 +1,62 @@
+name: Build laya CPU runtime
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "laya-cpu-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates cmake g++ git make python3 curl
+      - name: Clone ggmlc (pinned)
+        run: |
+          git clone https://github.com/monatis/ggmlc.git ggmlc
+          cd ggmlc
+          git checkout 5490a13661d95add025ec1b111adbc88234a9b4f
+      - name: Build static CPU laya
+        run: |
+          cmake -S ggmlc -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGMLC_BUILD_EXAMPLES=ON \
+            -DGGMLC_BUILD_EXAMPLE_LAYA=ON \
+            -DGGMLC_BUILD_EXAMPLE_TAB_COMPLETION=OFF \
+            -DGGMLC_BUILD_EXAMPLE_TIMESFM=OFF \
+            -DGGMLC_BUILD_TESTS=OFF \
+            -DGGMLC_ENABLE_CUDA=OFF \
+            -DGGMLC_ENABLE_METAL=OFF \
+            -DGGMLC_ENABLE_VULKAN=OFF \
+            -DGGML_NATIVE=OFF \
+            -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc -static-libstdc++"
+          cmake --build build -j2 --target laya
+          cp build/examples/laya/laya laya-linux-x86_64-cpu
+          strip laya-linux-x86_64-cpu
+          chmod +x laya-linux-x86_64-cpu
+          file laya-linux-x86_64-cpu || true
+          sha256sum laya-linux-x86_64-cpu
+          ls -la laya-linux-x86_64-cpu
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apt-get install -y --no-install-recommends gh || true
+          if command -v gh >/dev/null 2>&1; then
+            gh release upload laya-cpu-v1 laya-linux-x86_64-cpu \
+              --repo OppaAI/conscience-laya-demo --clobber
+          else
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @laya-linux-x86_64-cpu \
+              "https://uploads.github.com/repos/OppaAI/conscience-laya-demo/releases/487322547/assets?name=laya-linux-x86_64-cpu"
+          fi
