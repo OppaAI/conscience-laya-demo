@@ -2070,8 +2070,10 @@ the approval band turns $s$ into allow / ask owner / refuse.
 is $s$ itself. The *training score* (objective) is mean
 log-likelihood over the dataset:
 
-$$J(\theta)=\frac{1}{n}\sum_i \log P(y_i\mid x_i;\theta)
-=\frac{1}{n}\sum_i \big[y_i\log s_i+(1-y_i)\log(1-s_i)\big]$$
+$$
+J(\theta)=\frac{1}{n}\sum_i \log P(y_i\mid x_i;\theta)
+=\frac{1}{n}\sum_i \big[y_i\log s_i+(1-y_i)\log(1-s_i)\big]
+$$
 
 Likelihood of the whole dataset is
 $\prod_i s_i^{y_i}(1-s_i)^{1-y_i}$; the log turns the product into
