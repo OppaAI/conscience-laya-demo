@@ -17,7 +17,7 @@
   (triage-first ~1.8s allow / ~10.5s grey-refuse at 2 threads);
   ZeroGPU decorator off unless `USE_ZEROGPU=1`.
 
-**Demo:** https://oppaai-agi-conscience-laya.streamlit.app/
+**Demos:** Streamlit (full Jamini System) https://oppaai-agi-conscience-laya.streamlit.app/ · HF Space (lite Gradio) https://huggingface.co/spaces/OppaAI/conscience-laya-demo
 
 A layered conscience for an AI agent / humanoid robot, deliberately
 over-conservative. **Jamini** (jah-MEE-nee, one m) = **Ja**miny +

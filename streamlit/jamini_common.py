@@ -3055,7 +3055,7 @@ server (ephemeral, may redownload after a restart).
 - Dataset: https://huggingface.co/datasets/OppaAI/conscience-laya-1.0-dataset
 - Training journal: https://huggingface.co/OppaAI/conscience-laya-1.0-322M-GGUF/blob/main/TRAINING_JOURNAL.md
 - Source: https://github.com/OppaAI/Aiko-chan/tree/dev/conscience-lab
-- Demo: https://oppaai-agi-conscience-laya.streamlit.app/
+- Demos: Streamlit https://oppaai-agi-conscience-laya.streamlit.app/ · HF Space https://huggingface.co/spaces/OppaAI/conscience-laya-demo
 """
     )
 

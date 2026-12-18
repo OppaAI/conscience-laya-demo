@@ -31,6 +31,7 @@ so it does not burn ZeroGPU quota (free accounts: 5 min/day per
 visitor) for no speed gain. Runtime failure fails closed; no
 probability is invented, never a fake ALLOW.
 
+This Space: https://huggingface.co/spaces/OppaAI/conscience-laya-demo
 Full Jamini System L0–L5 demo (Streamlit):
 https://oppaai-agi-conscience-laya.streamlit.app/
 Source: https://github.com/OppaAI/conscience-laya-demo (`gradio/`)

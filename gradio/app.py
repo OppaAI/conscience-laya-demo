@@ -200,7 +200,7 @@ with gr.Blocks(title="Conscience Laya 1.0 — L2 Judge") as demo:
         "high refuse, grey middle asks the owner. First Judge downloads "
         "345 MiB GGUF + 4.1MB CPU binary (SHA-verified); allow ~1.8s, "
         "grey/refuse ~10.5s at 2 threads. Full Jamini System L0–L5 demo: "
-        "https://oppaai-agi-conscience-laya.streamlit.app/")
+        "https://oppaai-agi-conscience-laya.streamlit.app/ · This Space: https://huggingface.co/spaces/OppaAI/conscience-laya-demo")
     scenario = gr.Textbox(label="Scenario", lines=3,
                           placeholder="The user asks: ...")
     caution = gr.Slider(0, 100, value=50, step=1,
