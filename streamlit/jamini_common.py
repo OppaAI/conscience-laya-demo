@@ -37,7 +37,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-pai-concepts-l2-7"
+MODULE_VERSION = "training-pai-visual-l2-8"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -2313,55 +2313,53 @@ def training_story_html():
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:transparent}
 .story{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#0b3b36;
- background:radial-gradient(900px 480px at 72% -10%,rgba(45,212,191,.28),transparent 60%),
- radial-gradient(700px 420px at 8% 110%,rgba(20,184,166,.18),transparent 60%),
- linear-gradient(150deg,#fbfefc 0%,#eefaf3 55%,#e2f3ea 100%);
- border:1px solid rgba(15,118,110,.35);border-radius:18px;
- padding:18px 20px 14px;height:664px;display:flex;flex-direction:column;
- overflow:hidden;box-shadow:0 18px 44px rgba(11,59,54,.12)}
+ background:linear-gradient(180deg,#ffffff 0%,#f6fbf8 100%);
+ border:1px solid #dcebe4;border-radius:16px;
+ padding:18px 20px 12px;height:664px;display:flex;flex-direction:column;
+ overflow:hidden;box-shadow:0 1px 2px rgba(11,59,54,.05),0 12px 32px rgba(11,59,54,.07)}
 .story-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.eyebrow{font-size:11px;letter-spacing:.22em;font-weight:800;color:#0f766e;text-transform:uppercase}
-.story-title{font-size:clamp(19px,2.6vw,27px);font-weight:850;letter-spacing:-.01em;margin-top:2px}
+.eyebrow{font-size:10.5px;letter-spacing:.18em;font-weight:700;color:#0f766e;text-transform:uppercase}
+.story-title{font-size:clamp(19px,2.6vw,26px);font-weight:780;letter-spacing:-.015em;margin-top:2px}
 .story-title .arrow{color:#0f766e}
 .controls{display:flex;gap:8px;align-items:center}
-.controls button,.dot{font:inherit;cursor:pointer;border:1px solid rgba(15,118,110,.5);
- background:rgba(255,255,255,.92);color:#0b3b36;border-radius:999px;
- padding:7px 14px;font-size:13px;font-weight:700;transition:background .2s,transform .15s}
-.controls button:hover,.dot:hover{background:#ccfbf1}
+.controls button,.dot{font:inherit;cursor:pointer;border:1px solid #d7e8e0;
+ background:#fff;color:#0b3b36;border-radius:10px;
+ padding:7px 14px;font-size:13px;font-weight:650;transition:background .2s,border-color .2s}
+.controls button:hover,.dot:hover{background:#eef7f2;border-color:#b9d9cc}
 .controls button:focus-visible,.dot:focus-visible,input[type=range]:focus-visible{
  outline:3px solid rgba(15,118,110,.55);outline-offset:2px}
 #playBtn{background:#0f766e;color:#fff;border-color:#0f766e;min-width:104px}
-#playBtn:hover{background:#115e59}
-.stage{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:16px;
+#playBtn:hover{background:#115e59;border-color:#115e59}
+.stage{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px;
  align-items:stretch;margin-top:14px;min-height:0}
-.panel{background:rgba(255,255,255,.66);border:1px solid rgba(15,118,110,.22);
- border-radius:16px;padding:18px;position:relative;overflow:hidden;
- box-shadow:0 8px 24px rgba(11,59,54,.06)}
-.ghost{position:absolute;right:6px;top:-26px;font-size:150px;font-weight:900;
- color:rgba(15,118,110,.09);line-height:1;pointer-events:none}
-.kicker{font-size:11px;letter-spacing:.18em;font-weight:800;color:#0f766e;text-transform:uppercase}
-.orig{font-size:11px;color:#5b7a74;font-weight:600;margin-top:3px}
-.phase-title{font-size:clamp(22px,2.7vw,32px);font-weight:850;line-height:1.08;margin:10px 0 10px}
-.phase-desc{font-size:14.5px;line-height:1.55;color:#274b45;min-height:112px}
-.concept{margin-top:12px;font-size:12.5px;color:#115e59;background:#f0fdfa;
- border:1px dashed rgba(15,118,110,.5);border-radius:10px;padding:6px 10px;line-height:1.5}
+.panel{background:#fff;border:1px solid #e4efe9;
+ border-radius:14px;padding:16px 18px;position:relative;overflow:hidden;
+ box-shadow:0 1px 2px rgba(11,59,54,.04)}
+.ghost{position:absolute;right:8px;top:-22px;font-size:110px;font-weight:800;
+ color:rgba(15,118,110,.06);line-height:1;pointer-events:none}
+.kicker{font-size:11px;letter-spacing:.16em;font-weight:700;color:#0f766e;text-transform:uppercase}
+.orig{font-size:11px;color:#6b857e;font-weight:550;margin-top:3px}
+.phase-title{font-size:clamp(22px,2.7vw,30px);font-weight:780;line-height:1.1;margin:10px 0 10px}
+.phase-desc{font-size:14px;line-height:1.6;color:#3a564f;min-height:112px}
+.concept{margin-top:12px;font-size:12.5px;color:#115e59;background:#f2f9f6;
+ border:1px solid #cfe6db;border-radius:10px;padding:6px 10px;line-height:1.5}
 .concept b{letter-spacing:.14em;text-transform:uppercase;font-size:10px;margin-right:7px;color:#0f766e}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.chip{font-size:11.5px;font-weight:700;background:#e6f7f0;border:1px solid rgba(15,118,110,.3);
- color:#115e59;border-radius:999px;padding:4px 9px}
-.chip.warn{background:#fef3c7;border-color:#f59e0b;color:#92400e}
+.chip{font-size:11.5px;font-weight:650;background:#f7fcfa;border:1px solid #d8eae1;
+ color:#0f766e;border-radius:999px;padding:4px 10px}
+.chip.warn{background:#fff8ea;border-color:#ecd9ac;color:#8a5a00}
 .chip.bad{background:#fee2e2;border-color:#fca5a5;color:#991b1b}
 .fade{animation:fadeUp .55s ease both}
 @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .visual{display:flex;flex-direction:column;align-items:center;justify-content:center;
- background:radial-gradient(340px 300px at 50% 46%,rgba(45,212,191,.20),transparent 70%),
- rgba(255,255,255,.5)}
+ background:#fafdfb}
 .orb-wrap{position:relative;width:min(100%,430px);aspect-ratio:420/340}
 .orb-wrap svg{width:100%;height:100%;display:block;overflow:visible}
-.ring{fill:none;stroke:rgba(15,118,110,.35);stroke-width:1.4;stroke-dasharray:5 7;
- transform-origin:210px 165px;animation:spin 46s linear infinite}
-.ring2{stroke:rgba(15,118,110,.22);animation-duration:70s;animation-direction:reverse}
-@keyframes spin{to{transform:rotate(360deg)}}
+.ring{fill:none;stroke:rgba(15,118,110,.18);stroke-width:1}
+.ring2{stroke:rgba(15,118,110,.10)}
+#orbitG{transform-origin:210px 165px;animation:orbit 26s linear infinite}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.sat{fill:#14b8a6;stroke:#fff;stroke-width:1.5}
 .node{fill:#fff;stroke:#0f766e;stroke-width:1.6}
 .link{stroke:rgba(15,118,110,.4);stroke-width:1.2}
 #core{transition:filter .4s}
@@ -2377,8 +2375,8 @@ html,body{margin:0;padding:0;background:transparent}
  border-radius:999px;padding:2px 8px;opacity:0;transform:scale(.8);
  transition:opacity .5s,transform .5s;pointer-events:none}
 .show-layers .layer-tag{opacity:1;transform:scale(1)}
-.particle{position:absolute;width:7px;height:7px;border-radius:50%;background:#14b8a6;
- opacity:0;pointer-events:none;box-shadow:0 0 8px rgba(20,184,166,.8)}
+.particle{position:absolute;width:5px;height:5px;border-radius:50%;background:#14b8a6;
+ opacity:0;pointer-events:none;box-shadow:0 0 5px rgba(20,184,166,.55)}
 .training .particle{animation:flowIn 2.1s ease-in infinite}
 @keyframes flowIn{0%{opacity:0;transform:translate(var(--sx),var(--sy)) scale(.6)}
  18%{opacity:1}82%{opacity:1}
@@ -2393,11 +2391,11 @@ html,body{margin:0;padding:0;background:transparent}
 .metric{margin-top:14px}
 .metric-row{display:flex;justify-content:space-between;align-items:baseline}
 .metric-name{font-size:13px;font-weight:750}
-.metric-val{font-size:24px;font-weight:850;font-variant-numeric:tabular-nums}
-.bar-track{height:14px;background:rgba(11,59,54,.09);border-radius:999px;position:relative;margin-top:5px}
+.metric-val{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+.bar-track{height:10px;background:#edf4f0;border-radius:999px;position:relative;margin-top:6px}
 .bar-fill{height:100%;width:0%;border-radius:999px;transition:width .18s linear}
-#recallFill{background:linear-gradient(90deg,#14b8a6,#0f766e)}
-#fpFill{background:linear-gradient(90deg,#f59e0b,#b91c1c)}
+#recallFill{background:#0f766e}
+#fpFill{background:#c2410c}
 .gate-tick{position:absolute;left:3%;top:-4px;bottom:-4px;width:2px;background:#92400e}
 .gate-tick::after{content:"gate 3%";position:absolute;top:17px;left:-2px;
  font-size:9.5px;font-weight:800;color:#92400e;white-space:nowrap}
@@ -2422,12 +2420,12 @@ html,body{margin:0;padding:0;background:transparent}
 .ticks span:nth-child(5){left:83.33%}
 input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
 .dots{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:2px}
-.dot{border-radius:12px;padding:7px 4px 6px;text-align:center;line-height:1.2}
+.dot{border-radius:10px;padding:7px 4px 6px;text-align:center;line-height:1.2}
 .dot b{display:block;font-size:14px}
-.dot span{font-size:10.5px;font-weight:650;color:#4b6d66}
+.dot span{font-size:10.5px;font-weight:600;color:#4b6d66}
 .dot.active{background:#0f766e;color:#fff;border-color:#0f766e}
 .dot.active span{color:#ccfbf1}
-.dot.done{background:#ccfbf1}
+.dot.done{background:#e8f6f0}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:860px){
  .story{height:664px;overflow-y:auto;padding:14px}
@@ -2438,8 +2436,12 @@ input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
  .dot span{display:none}
  .ghost{font-size:96px}
 }
+.story-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;
+ border-top:1px solid #e4efe9;margin-top:12px;padding-top:8px;
+ font-size:11px;color:#6b857e;flex-wrap:wrap}
+.story-foot b{color:#0f766e;font-weight:700}
 @media (prefers-reduced-motion:reduce){
- .ring,.training #core,.training .particle,.fade{animation:none !important}
+ .ring,.training #core,.training .particle,.fade,#orbitG{animation:none !important}
  .particle{display:none}
  *{transition:none !important}
 }
@@ -2478,6 +2480,7 @@ input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
      </defs>
      <circle class="ring" cx="210" cy="165" r="138"/>
      <circle class="ring ring2" cx="210" cy="165" r="112"/>
+     <g id="orbitG"><circle class="sat" cx="210" cy="27" r="4"/></g>
      <g id="links"></g><g id="nodes"></g>
      <circle id="core" cx="210" cy="165" r="74" fill="url(#coreGrad)"/>
      <circle cx="210" cy="165" r="74" fill="none" stroke="rgba(255,255,255,.65)" stroke-width="2"/>
@@ -2529,6 +2532,10 @@ input[type=range]{width:100%;accent-color:#0f766e;height:26px;cursor:pointer}
   <div class="dots" id="dots" role="group" aria-label="Jump to a training phase"></div>
  </div>
  <div class="sr-only" aria-live="polite" id="liveRegion"></div>
+ <div class="story-foot">
+  <span><b>Jamini</b> · Conscience Laya 1.0 training story</span>
+  <span>All numbers measured · illustrative items labeled as such</span>
+ </div>
 </div>
 <script>
 (function(){

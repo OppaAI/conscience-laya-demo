@@ -24,7 +24,7 @@ import jamini_common as jc
 # old peak/slope panel and Explanation still said "Three pages").
 # Reload the shared module whenever its version marker does not match;
 # bump _JC_VERSION together with MODULE_VERSION in jamini_common.py.
-_JC_VERSION = "training-pai-concepts-l2-7"
+_JC_VERSION = "training-pai-visual-l2-8"
 if getattr(jc, "MODULE_VERSION", None) != _JC_VERSION:
     jc = importlib.reload(jc)
 
