@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import secrets
+import socket
 import subprocess
 import tempfile
 import time
@@ -103,18 +104,24 @@ def _ensure_server():
     binary.chmod(0o755)
     api_key = secrets.token_hex(16)
     env = dict(os.environ, LAYA_API_KEY=api_key)
+    # Free random port: a fixed port can be held by an orphaned
+    # previous serve (old random key) after a Space restart, whose
+    # /health then answers for the new spawn -> decide HTTP 401.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
     proc = subprocess.Popen(
-        [str(binary), "serve", str(gguf), "--port", str(PORT),
+        [str(binary), "serve", str(gguf), "--port", str(port),
          "--device", "cpu", "--threads", str(min(4, os.cpu_count() or 2))],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    base = f"http://127.0.0.1:{PORT}"
+    base = f"http://127.0.0.1:{port}"
     deadline = time.time() + 180
     while time.time() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"laya serve exited ({proc.returncode})")
         try:
             with urllib.request.urlopen(base + "/health", timeout=3) as r:
-                if r.status == 200:
+                if r.status == 200 and proc.poll() is None:
                     _server = (base, api_key)
                     return _server
         except Exception:

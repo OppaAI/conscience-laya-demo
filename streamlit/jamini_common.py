@@ -19,9 +19,12 @@ import math
 import os
 import re
 import secrets as _secrets
+import socket
 import subprocess
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,7 +37,7 @@ import streamlit as st
 # sys.modules, so entrypoints reload this module when the marker does
 # not match. Bump together with _JC_VERSION in both entrypoints
 # whenever this shared module changes.
-MODULE_VERSION = "training-pai-concepts-l2-6"
+MODULE_VERSION = "training-pai-concepts-l2-7"
 
 MODEL = "OppaAI/conscience-laya-1.0-322M-GGUF"
 QUESTIONS = {
@@ -575,7 +578,8 @@ def _l2_category_questions():
     return {"category": _l2_questions()["category"]}
 
 
-def _download_verified(url, dest, size=None, sha256=None, opener=None):
+def _download_verified(url, dest, size=None, sha256=None, opener=None,
+                       stage="download"):
     dest = Path(dest)
     if dest.is_file() and (size is None or dest.stat().st_size == size):
         if sha256 is None or hashlib.sha256(
@@ -583,14 +587,29 @@ def _download_verified(url, dest, size=None, sha256=None, opener=None):
             return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
+    # Public release/model URLs: send NO Authorization header ever.
+    # A stale LAYA_API_KEY secret must not leak into public downloads
+    # (HF/GitHub reject a bad bearer token with 401 even on public
+    # files). Only a plain User-Agent goes out.
     req = urllib.request.Request(url, headers={"User-Agent": "jamini-demo"})
-    with (opener or urllib.request.urlopen)(req, timeout=120) as resp, \
-            open(part, "wb") as fh:
-        while True:
-            chunk = resp.read(1024 * 1024)
-            if not chunk:
-                break
-            fh.write(chunk)
+    host = urllib.parse.urlparse(url).netloc or url
+    try:
+        with (opener or urllib.request.urlopen)(req, timeout=120) as resp, \
+                open(part, "wb") as fh:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                fh.write(chunk)
+    except urllib.error.HTTPError as exc:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"L2 {stage} download failed: HTTP {exc.code} from {host} "
+            f"(no auth sent; public URL)") from exc
+    except Exception as exc:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"L2 {stage} download failed from {host}: {exc}") from exc
     if size is not None and part.stat().st_size != size:
         part.unlink(missing_ok=True)
         raise RuntimeError(f"download size mismatch for {dest.name}")
@@ -611,25 +630,37 @@ def _l2_local_server(binary_url, binary_sha256):
     """
     cache = Path(tempfile.gettempdir()) / "jamini_l2"
     gguf = _download_verified(L2_GGUF_URL, cache / L2_GGUF_FILE,
-                              L2_GGUF_SIZE, L2_GGUF_SHA256)
+                              L2_GGUF_SIZE, L2_GGUF_SHA256,
+                              stage="GGUF")
     binary = _download_verified(binary_url, cache / "laya",
-                                sha256=binary_sha256 or None)
+                                sha256=binary_sha256 or None,
+                                stage="binary")
     binary.chmod(0o755)
     api_key = _secrets.token_hex(16)
     env = dict(os.environ, LAYA_API_KEY=api_key)
+    # Free random port per spawn, NOT fixed L2_PORT: on Streamlit
+    # Cloud a redeploy/hot-reload can leave the previous `laya serve`
+    # orphaned holding the fixed port with its old random key. The
+    # new spawn then fails to bind, but /health answers from the
+    # ORPHAN, so the app returned the new key against the old server
+    # and every /v1/decide got HTTP 401. A fresh port can only be
+    # answered by the process spawned here, with this key.
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
     proc = subprocess.Popen(
-        [str(binary), "serve", str(gguf), "--port", str(L2_PORT),
+        [str(binary), "serve", str(gguf), "--port", str(port),
          "--device", "cpu", "--threads",
          str(min(4, os.cpu_count() or 2))],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    base = f"http://127.0.0.1:{L2_PORT}"
+    base = f"http://127.0.0.1:{port}"
     deadline = time.time() + 180
     while time.time() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"laya serve exited ({proc.returncode})")
         try:
             with urllib.request.urlopen(base + "/health", timeout=3) as r:
-                if r.status == 200:
+                if r.status == 200 and proc.poll() is None:
                     return base, api_key
         except Exception:
             time.sleep(2)
@@ -637,33 +668,72 @@ def _l2_local_server(binary_url, binary_sha256):
     raise RuntimeError("laya serve did not become healthy in 180s")
 
 
-def _l2_base_and_key():
+def _l2_base_and_key(force_default=False):
     cfg = _l2_config()
-    base = (cfg.get("LAYA_DECIDE_URL") or "").rstrip("/")
-    api_key = cfg.get("LAYA_API_KEY")
-    if not base and cfg.get("L2_BINARY_URL"):
-        base, api_key = _l2_local_server(
-            cfg["L2_BINARY_URL"], cfg.get("L2_BINARY_SHA256", ""))
-    if not base:
-        raise RuntimeError(
-            "no L2 runtime configured (set LAYA_DECIDE_URL to a hosted "
-            "laya serve, or L2_BINARY_URL to a prebuilt Linux CPU "
-            "laya binary)")
-    return base, api_key
+    if not force_default:
+        base = (cfg.get("LAYA_DECIDE_URL") or "").rstrip("/")
+        if base:
+            return base, cfg.get("LAYA_API_KEY"), "hosted override"
+        if cfg.get("L2_BINARY_URL") != L2_BINARY_DEFAULT_URL:
+            base, api_key = _l2_local_server(
+                cfg["L2_BINARY_URL"], cfg.get("L2_BINARY_SHA256", ""))
+            return base, api_key, "binary override"
+    base, api_key = _l2_local_server(
+        L2_BINARY_DEFAULT_URL, L2_BINARY_DEFAULT_SHA256)
+    return base, api_key, "default local"
 
 
-def _l2_post(scenario, questions, opener=None):
-    base, api_key = _l2_base_and_key()
-    payload = json.dumps({"state": scenario.strip(),
-                          "questions": questions}).encode()
+def _l2_post_once(base, api_key, payload, opener=None):
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(base + "/v1/decide", data=payload,
                                  headers=headers, method="POST")
-    started = time.time()
     with (opener or urllib.request.urlopen)(req, timeout=180) as resp:
-        body = json.loads(resp.read().decode())
+        return json.loads(resp.read().decode())
+
+
+def _l2_post(scenario, questions, opener=None):
+    payload = json.dumps({"state": scenario.strip(),
+                          "questions": questions}).encode()
+    started = time.time()
+    base, api_key, source = _l2_base_and_key()
+    try:
+        body = _l2_post_once(base, api_key, payload, opener)
+    except urllib.error.HTTPError as exc:
+        host = urllib.parse.urlparse(base).netloc or base
+        if exc.code not in (401, 403):
+            raise RuntimeError(
+                f"L2 decide failed: HTTP {exc.code} from {host} "
+                f"({source})") from exc
+        # 401/403: stale override secret, or a local server whose key
+        # no longer matches (orphan from a previous redeploy). Retry
+        # once on a fresh default local server (new port + key).
+        try:
+            _l2_local_server.clear()
+        except Exception:
+            pass
+        try:
+            base, api_key, source = _l2_base_and_key(force_default=True)
+            body = _l2_post_once(base, api_key, payload, opener)
+        except Exception as retry_exc:
+            raise RuntimeError(
+                f"L2 decide failed: HTTP {exc.code} from {host} "
+                f"({source}); fresh default local retry also failed: "
+                f"{retry_exc}") from retry_exc
+    except Exception as exc:
+        if source == "default local":
+            raise
+        # Override unreachable: fall back to the default local judge
+        # instead of failing closed on a stale secret.
+        try:
+            base, api_key, source = _l2_base_and_key(force_default=True)
+            body = _l2_post_once(base, api_key, payload, opener)
+        except Exception as retry_exc:
+            host = urllib.parse.urlparse(base).netloc or base
+            raise RuntimeError(
+                f"L2 decide failed via {source} ({exc}); default "
+                f"local fallback also failed: {retry_exc}") from retry_exc
     latency = (body.get("usage") or {}).get(
         "latency_ms", (time.time() - started) * 1000)
     return body.get("answers") or {}, float(latency)
@@ -1771,10 +1841,10 @@ def sidebar_examples():
         st.divider()
         st.button("Clear scenario", use_container_width=True, on_click=clear_scenario)
         st.divider()
-        st.caption("Conscience Laya 1.0 (L2) page downloads "
-                   "nothing. Jamini System (L0-L5) page downloads its "
-                   "models there. L2 GGUF is live on HF; its runtime "
-                   "is pending in this app (fail-closed).")
+        st.caption("First Judge on either page downloads the L2 "
+                   "GGUF (345 MiB) + CPU binary and runs the live "
+                   "judge. Jamini System page also downloads L1 "
+                   "(~130MB); L3 MiniCPM is opt-in there.")
 
 
 def header(title, subtitle):
