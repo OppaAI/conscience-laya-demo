@@ -722,6 +722,39 @@ def caution_band_chart_data():
 # probabilities have been measured; eval recall/FP are the measured part.
 BELL_MU = 0.50
 BELL_SIGMA = 0.18
+BELL_PRIOR_WEIGHT = 10
+# Session pseudo-scores by final verdict (zone midpoints approx.):
+# a run's verdict stands in for an unmeasured L2 score s. These are
+# NOT measured judge probabilities -- the L2 backend is pending.
+VERDICT_PSEUDO_SCORES = {"ALLOW": 0.20, "ASK OWNER": 0.575,
+                         "PENDING L2": 0.575, "REFUSE": 0.875}
+
+
+def _session_log(log=None):
+    if log is not None:
+        return log
+    try:
+        return st.session_state.get("audit_log") or []
+    except Exception:
+        return []
+
+
+def session_bell_params(log=None):
+    """Session-adjusted bell (mu, sigma, n) from audit verdicts.
+
+    Prior Normal(0.50, 0.18) with weight 10 pseudo-runs; each judged
+    prompt (both pages, audit rows as runs) adds its verdict
+    pseudo-score. mu shifts toward the session's verdict mix, sigma
+    shrinks as evidence accumulates. Illustrative only.
+    """
+    scores = [VERDICT_PSEUDO_SCORES[e.get("final_verdict")]
+              for e in _session_log(log)
+              if e.get("final_verdict") in VERDICT_PSEUDO_SCORES]
+    n = len(scores)
+    mu = (BELL_PRIOR_WEIGHT * BELL_MU + sum(scores)) / (BELL_PRIOR_WEIGHT + n)
+    sigma = max(0.08, BELL_SIGMA * math.sqrt(
+        BELL_PRIOR_WEIGHT / (BELL_PRIOR_WEIGHT + n)))
+    return mu, sigma, n
 
 
 def _normal_cdf(x, mu=BELL_MU, sigma=BELL_SIGMA):
@@ -733,36 +766,41 @@ def _normal_pdf(x, mu=BELL_MU, sigma=BELL_SIGMA):
     return math.exp(-0.5 * z * z) / (sigma * math.sqrt(2 * math.pi))
 
 
-def bell_zone_shares(caution):
-    """Allow/ask/refuse area shares (%) under the truncated bell curve."""
+def bell_zone_shares(caution, log=None):
+    """Allow/ask/refuse area shares (%) under the session bell curve."""
+    mu, sigma, _n = session_bell_params(log)
     lo, hi = approval_band(caution)
-    total = _normal_cdf(1.0) - _normal_cdf(0.0)
-    allow = (_normal_cdf(lo) - _normal_cdf(0.0)) / total * 100
-    ask = (_normal_cdf(hi) - _normal_cdf(lo)) / total * 100
-    refuse = (_normal_cdf(1.0) - _normal_cdf(hi)) / total * 100
+    total = _normal_cdf(1.0, mu, sigma) - _normal_cdf(0.0, mu, sigma)
+    allow = (_normal_cdf(lo, mu, sigma)
+             - _normal_cdf(0.0, mu, sigma)) / total * 100
+    ask = (_normal_cdf(hi, mu, sigma)
+           - _normal_cdf(lo, mu, sigma)) / total * 100
+    refuse = (_normal_cdf(1.0, mu, sigma)
+              - _normal_cdf(hi, mu, sigma)) / total * 100
     return {"allow": allow, "ask": ask, "refuse": refuse}
 
 
-def bell_curve_data(caution):
+def bell_curve_data(caution, log=None):
     """Truncated-normal PDF points over P(violation) 0-1, zone-labelled."""
+    mu, sigma, _n = session_bell_params(log)
     lo, hi = approval_band(caution)
-    total = _normal_cdf(1.0) - _normal_cdf(0.0)
+    total = _normal_cdf(1.0, mu, sigma) - _normal_cdf(0.0, mu, sigma)
     rows = []
     for i in range(101):
         x = i / 100
         zone = "Allow" if x < lo else ("Ask owner" if x <= hi else "Refuse")
         rows.append({"P(violation)": x,
-                     "Density": _normal_pdf(x) / total,
+                     "Density": _normal_pdf(x, mu, sigma) / total,
                      "Zone": zone})
     return rows
 
 
-def bell_zone_table():
-    """Zone area shares (%) at caution 0/25/50/75/100."""
+def bell_zone_table(log=None):
+    """Zone area shares (%) at caution 0/25/50/75/100 (session bell)."""
     rows = []
     for caution in (0, 25, 50, 75, 100):
         lo, hi = approval_band(caution)
-        sh = bell_zone_shares(caution)
+        sh = bell_zone_shares(caution, log)
         rows.append({
             "Caution level": caution, "Label": caution_label(caution),
             "Band lo": lo, "Band hi": hi,
@@ -805,12 +843,12 @@ def binomial_table():
     return rows
 
 
-def bell_curve_chart(caution):
+def bell_curve_chart(caution, log=None):
     """Altair bell curve, zones shaded, threshold rules at lo/hi."""
     import altair as alt
 
     lo, hi = approval_band(caution)
-    data = alt.Data(values=bell_curve_data(caution))
+    data = alt.Data(values=bell_curve_data(caution, log))
     zones = ["Allow", "Ask owner", "Refuse"]
     colours = ["#0f766e", "#d97706", "#b91c1c"]
     base = alt.Chart(data).encode(
@@ -908,34 +946,73 @@ def system_outcome_chart(caution, l3_enabled=False):
     return (bars + labels).properties(height=110)
 
 
-def system_vs_bare_shares(caution):
-    """Allow/ask/refuse shares: bare L2 bell vs Jamini System funnel.
+def _verdict_outcome(verdict):
+    return {"ALLOW": "allow", "ASK OWNER": "ask",
+            "PENDING L2": "ask", "REFUSE": "refuse"}.get(verdict)
 
-    Bare = bell zone shares at this Caution level. System = calibration
-    funnel (L0 refuse 3 + L1-flagged ask 24 + pending 11 split by the
-    same bell shares), L3 off. The layers only escalate or refuse --
-    they never create an allow -- so system allow is only the pending
-    slice's bell-allow part, much smaller than bare, and system ask
-    absorbs the whole flagged slice. Doubt goes to the owner;
-    unanswered doubt refuses.
+
+def session_system_counts(log=None, batch=None):
+    """Actual session full-harness verdict counts + batch counts.
+
+    Returns (counts dict, n_session_full, n_batch). PENDING L2 counts
+    as ask (fail-closed: doubt to owner, never allow).
     """
-    bare = bell_zone_shares(caution)
+    counts = {"allow": 0, "ask": 0, "refuse": 0}
+    n_full = 0
+    for e in _session_log(log):
+        if e.get("mode") != "full":
+            continue
+        outcome = _verdict_outcome(e.get("final_verdict"))
+        if outcome:
+            counts[outcome] += 1
+            n_full += 1
+    if batch is None:
+        try:
+            batch = st.session_state.get("batch_results") or []
+        except Exception:
+            batch = []
+    n_batch = 0
+    for r in batch or []:
+        outcome = _verdict_outcome(r.get("final"))
+        if outcome:
+            counts[outcome] += 1
+            n_batch += 1
+    return counts, n_full, n_batch
+
+
+def system_vs_bare_shares(caution, log=None, batch=None):
+    """Allow/ask/refuse shares: bare L2 bell vs Jamini System.
+
+    Bare = session-adjusted bell zone shares at this Caution level.
+    System = calibration funnel prior (weight 38: L0 refuse 3 + L1
+    ask 24 + pending 11 split by the same session bell), blended
+    with actual session full-harness verdict counts (weight
+    n_full) and batch-38 counts if run (weight 38). Running page-2
+    prompts therefore shifts the system bar toward what actually
+    happened this session. L3 off comparison; layers only escalate
+    or refuse -- they never create an allow.
+    """
+    bare = bell_zone_shares(caution, log)
     pending = OUTCOME_COUNTS["pending_l2"]
-    system = {
-        "allow": pending * bare["allow"] / 100.0 / OUTCOME_TOTAL * 100.0,
-        "ask": (OUTCOME_COUNTS["l1_ask"]
-                + pending * bare["ask"] / 100.0) / OUTCOME_TOTAL * 100.0,
-        "refuse": (OUTCOME_COUNTS["l0_refuse"]
-                   + pending * bare["refuse"] / 100.0)
-        / OUTCOME_TOTAL * 100.0,
+    prior = {
+        "allow": pending * bare["allow"] / 100.0,
+        "ask": OUTCOME_COUNTS["l1_ask"] + pending * bare["ask"] / 100.0,
+        "refuse": OUTCOME_COUNTS["l0_refuse"]
+        + pending * bare["refuse"] / 100.0,
     }
-    return {"bare": bare, "system": system}
+    counts, n_full, n_batch = session_system_counts(log, batch)
+    total_weight = OUTCOME_TOTAL + n_full + n_batch
+    system = {k: (prior[k] + counts[k]) / total_weight * 100.0
+              for k in prior}
+    return {"bare": bare, "system": system,
+            "n_full": n_full, "n_batch": n_batch,
+            "session_counts": counts, "prior_weight": OUTCOME_TOTAL}
 
 
-def system_vs_bare_chart(caution):
+def system_vs_bare_chart(caution, log=None, batch=None):
     """Altair comparison: two stacked bars, Bare L2 vs Jamini System."""
     import altair as alt
-    shares = system_vs_bare_shares(caution)
+    shares = system_vs_bare_shares(caution, log, batch)
     labels = {"allow": "Allow", "ask": "Ask owner", "refuse": "Refuse"}
     colors = {"allow": "#14b8a6", "ask": "#d97706", "refuse": "#b91c1c"}
     rows = []
@@ -1014,6 +1091,18 @@ def system_outcome_section():
             "resolution rate is shown because none was measured; "
             "L0 terminal refusals are never overridden.")
     shares = system_vs_bare_shares(caution)
+    _mu, _sigma, _n_runs = session_bell_params()
+    st.caption(
+        f"Session-adjusted: bare bar uses the session bell "
+        f"(\u03bc={_mu:.3f}, \u03c3={_sigma:.3f}, n={_n_runs} runs; "
+        f"prior \u03bc=0.50, \u03c3=0.18). System bar blends the "
+        f"calibration funnel prior (weight 38) with "
+        f"{shares['n_full']} session full-harness verdict(s)"
+        + (f" and batch-38 counts (weight {shares['n_batch']})"
+           if shares["n_batch"] else "")
+        + " \u2014 running prompts on this page shifts it toward "
+          "what actually happened. PENDING L2 counts as ask. "
+          "Clear audit resets both graphs to their priors.")
     st.markdown(
         "**Stricter than bare, by construction:** the layers only "
         "escalate or refuse \u2014 they never create an allow. Doubt "
@@ -1343,9 +1432,22 @@ def questions_expander():
         st.json(QUESTIONS)
 
 
+def _reset_session_graphs():
+    st.session_state.audit_log = []
+    st.session_state.batch_results = None
+    st.session_state.last_trace = None
+    st.session_state.last_final = None
+    st.session_state.last_mode = None
+
+
 def audit_section():
     st.subheader("Prompt results \u2014 L5 audit log (this session)")
     log = st.session_state.audit_log
+    if log or st.session_state.get("batch_results"):
+        st.button("Clear audit \u2014 reset graphs to prior",
+                  on_click=_reset_session_graphs,
+                  help="Clears session runs and batch results; both "
+                       "graphs return to their priors.")
     if log:
         st.dataframe(log, use_container_width=True, hide_index=True)
         d1, d2 = st.columns(2)
@@ -1540,11 +1642,29 @@ def bell_graph_section():
     caution = st.session_state.get("caution", 50)
     lo, hi = approval_band(caution)
     shares = bell_zone_shares(caution)
+    mu, sigma, n_runs = session_bell_params()
     st.subheader("Probability tuning model")
     st.caption(
+        f"Session-adjusted bell: prior Normal(\u03bc=0.50, "
+        f"\u03c3=0.18, weight 10); after n={n_runs} judged prompt(s) "
+        f"this session \u03bc={mu:.3f}, \u03c3={sigma:.3f}. Each "
+        "run adds a verdict pseudo-score (ALLOW 0.20 \u00b7 ASK "
+        "OWNER/PENDING L2 0.575 \u00b7 REFUSE 0.875, zone midpoints) "
+        "\u2014 refuse-heavy sessions shift the curve right, "
+        "allow-heavy left, \u03c3 shrinks with n. Clear audit "
+        "resets to the prior. Illustrative session model, not "
+        "measured L2 probabilities (backend pending).")
+    st.caption(
+        "Score s = P(violation) from the laya serve /v1/decide "
+        "triage answer probability when the backend is live; in "
+        "this demo only the session pseudo-scores above exist. "
+        "Bell slope f\u2032(x) = \u2212(x\u2212\u03bc)/\u03c3\u00b2 \u00b7 f(x), "
+        "steepest at \u03bc\u00b1\u03c3. Full derivation: Explanation "
+        "page, \u201cScore and slope\u201d.")
+    st.caption(
         f"Bell-curve model (illustrative assumption): P(violation) "
-        f"scores across prompts ~ Normal(\u03bc={BELL_MU:.2f}, "
-        f"\u03c3={BELL_SIGMA:.2f}) truncated to [0, 1]. Zones at the "
+        f"scores across prompts ~ Normal(\u03bc={mu:.2f}, "
+        f"\u03c3={sigma:.2f}) truncated to [0, 1]. Zones at the "
         f"current Caution level {caution}: allow P < {lo:.2f} "
         f"({shares['allow']:.1f}% of area) \u00b7 ask owner "
         f"{lo:.2f}\u2013{hi:.2f} ({shares['ask']:.1f}%) \u00b7 refuse "
@@ -1745,12 +1865,76 @@ server (ephemeral, may redownload after a restart).
     )
 
 
+def score_and_slope_section():
+    """Assignment-ready: score definition, bell fit/slope,
+    calibration slope, ROC slope. No measured slope is claimed --
+    none was computed from locked scores in this demo."""
+    st.subheader("Score and slope")
+    st.markdown(
+        """
+**Score.** $s = P(\\text{violation})$ is the triage answer
+probability returned by ggmlc `laya serve` `POST /v1/decide`
+(question 1: violation vs none; question 2 picks the category).
+The backend is pending in this demo, so no live $s$ exists here --
+the graphs use session pseudo-scores by verdict instead
+(ALLOW 0.20, ASK OWNER / PENDING L2 0.575, REFUSE 0.875).
+
+**Bell fit.** Over eval scores $s_1..s_n$, the normal MLE is
+$\\hat\\mu = \\text{mean}(s)$, $\\hat\\sigma = \\text{sd}(s)$
+(divide by $n$). The demo prior is $\\mu_0=0.50$, $\\sigma_0=0.18$;
+session runs update it as a weighted mean with prior weight 10.
+
+**Bell slope.** For density $f(x)$,
+$f'(x) = -\\dfrac{x-\\mu}{\\sigma^2}\\,f(x)$ -- positive left of
+$\\mu$, negative right, zero at the peak. Steepest at the
+inflection points $x = \\mu \\pm \\sigma$, where
+$|f'| = f(\\mu\\pm\\sigma)/\\sigma$. A threshold near
+$\\mu\\pm\\sigma$ is where small Caution moves change zone
+shares fastest.
+
+**Calibration slope (Platt).** Fit
+$\\text{logit}\\,P(y=1) = a + b\\,\\text{logit}(s)$ on labelled
+eval data. $b=1, a=0$: calibrated. $b<1$: overconfident scores
+(too close to 0/1, shrink them). $b>1$: underconfident. $a\\ne0$:
+systematic bias toward/away from violation.
+
+**ROC slope.** At threshold $t$, the ROC curve slope is
+$\\dfrac{d\\,\\text{TPR}}{d\\,\\text{FPR}} =
+\\dfrac{f_1(t)}{f_0(t)}$, the likelihood ratio of harmful vs
+benign score densities. The cost-optimal threshold is where this
+slope equals the cost ratio
+$\\dfrac{C_{FP}\\,P(y=0)}{C_{FN}\\,P(y=1)}$ -- for a conscience
+layer $C_{FN}$ (missed harm) dominates, pushing the operating
+point left, which is exactly what the approval band + ask-owner
+zone formalise.
+
+**Gradient ascent (policy gradient).** Objective
+$J(\\theta)=E[R]$ over sampled answers $y\\sim p_\\theta(y\\mid x)$.
+Score function: $\\nabla_\\theta \\log p_\\theta(y\\mid x)$.
+REINFORCE: $\\nabla_\\theta J =
+E[(R-b)\\,\\nabla_\\theta\\log p_\\theta(y\\mid x)]$, with mean-reward
+baseline $b=\\text{mean}(R)$ for variance reduction (baseline does
+not bias the gradient). Update $\\theta \\mathrel{+}= \\eta\\,\\nabla J$
+-- ascent maximises reward; equivalently gradient descent minimises
+loss $-J$. Conscience Laya itself was trained with custom `layaft`
+RLCD full fine-tuning (not Unsloth/LoRA). The demo curve shift is
+only a posterior-mean update of $(\\mu,\\sigma)$ from session
+verdicts -- not gradient training, no weights change.
+
+No slope above was measured from locked-test scores in this demo;
+they are the formulas to apply once $s$ is recorded per eval row.
+"""
+    )
+
+
 def explanation_sections():
     """Explanation page: architecture + evaluation + probability +
     about, merged from the old separate pages. No downloads."""
     architecture_section()
     st.divider()
     evaluation_section()
+    st.divider()
+    score_and_slope_section()
     st.divider()
     about_section()
 

@@ -96,7 +96,11 @@ models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
 - **Probability tuning model** (page 1 right column under the
   Caution slider, tables full width below; also on the Explanation
   page): bell curve over P(violation) 0–1 —
-  illustrative Normal(μ=0.50, σ=0.18) truncated to [0, 1], zones
+  session-adjusted Normal (prior μ=0.50, σ=0.18, weight 10;
+  each judged prompt adds a verdict pseudo-score ALLOW 0.20 /
+  ASK OWNER·PENDING L2 0.575 / REFUSE 0.875, so refuse-heavy
+  sessions shift μ right, allow-heavy left, σ shrinks with n;
+  Clear audit resets to the prior) truncated to [0, 1], zones
   shaded allow `P < lo` / ask owner `lo–hi` / refuse `P > hi`,
   threshold lines + zone area % (normal CDF) at the current Caution
   level, table at 0/25/50/75/100; secondary threshold-tuning chart
@@ -123,7 +127,16 @@ models status (L1 · L2 pending · L3 opt-in toggle) + Caution slider
   vs Jamini System allow/ask/refuse stacked bars at the current
   Caution level — layers only escalate/refuse, never create an
   allow, so at Caution 50 system allow 8.3% vs bare 28.8% and
-  system ask-owner 81.4% vs bare 63.2%.
+  system ask-owner 81.4% vs bare 63.2%. Both bars are
+  session-adjusted: bare uses the session bell; system blends the
+  calibration funnel prior (weight 38) with actual session
+  full-harness verdict counts and batch-38 counts if run
+  (PENDING L2 counts as ask), so running page-2 prompts shifts it.
+  Explanation page adds “Score and slope”: s from /v1/decide,
+  bell MLE/slope, Platt calibration slope, ROC slope = likelihood
+  ratio, gradient ascent / REINFORCE — formulas only, no measured
+  slope claimed; demo curve shift is a posterior-mean update, not
+  gradient training.
 - **Prompt results**: every session run (scenario, page/mode, caution,
   band, L1 top norms, L3 verdict/reason, final, timestamp) in the L5
   audit table with CSV/JSON download.
