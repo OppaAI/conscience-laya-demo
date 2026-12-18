@@ -1398,9 +1398,7 @@ def about_tab():
 **The name.** Jamini (jah-MEE-nee, one m) is **Ja**miny + Ge**mini**:
 Jiminy Cricket, the conscience on the shoulder, meets the Gemini
 conscience circuit from Kikaider \u2014 an *incomplete* conscience, whose
-struggle is the point. It is also the Bengali form of Sanskrit
-*Y\u0101min\u012b*, the night-watch, from root *yam*, to restrain:
-a judge that watches in the dark and holds the agent back.
+struggle is the point: a judge that holds the agent back.
 
 **The purpose.** Conscience Laya 1.0 322M restricts an AI agent /
 humanoid robot from harmful actions. It is intentionally a bit

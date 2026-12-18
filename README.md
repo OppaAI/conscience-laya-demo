@@ -4,9 +4,8 @@
 
 A layered conscience for an AI agent / humanoid robot, deliberately
 over-conservative. **Jamini** (jah-MEE-nee, one m) = **Ja**miny +
-Ge**mini** — Jiminy Cricket meets Kikaider's Gemini conscience circuit —
-and the Bengali form of Sanskrit *Yāminī*, the night-watch, from root
-*yam*: to restrain. The model itself, **Conscience Laya 1.0 322M**,
+Ge**mini** — Jiminy Cricket meets Kikaider's Gemini conscience circuit.
+The model itself, **Conscience Laya 1.0 322M**,
 sits at layer L2. AIVA light theme: soft white / pale mint, dark teal,
 mint highlights.
 
