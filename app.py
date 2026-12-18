@@ -283,6 +283,12 @@ CSS = """
 .stApp h4, .stApp span, .stApp div {color: #0b3b36;}
 section[data-testid="stSidebar"] {background: rgba(230,245,238,.85);
   border-right: 1px solid rgba(15,118,110,.22);}
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] div,
+section[data-testid="stSidebar"] .stSelectbox span {color: #0b3b36 !important;}
+section[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] > div {
+  background: rgba(255,255,255,.92) !important;
+  border-color: rgba(15,118,110,.45) !important;}
 .jamini-hero {padding: 1.2rem 1.4rem; border: 1px solid rgba(15,118,110,.28);
   border-radius: 16px; margin-bottom: 1rem;
   background: rgba(255,255,255,.72); backdrop-filter: blur(6px);
@@ -348,7 +354,15 @@ def sidebar_examples():
     with st.sidebar:
         st.header("Example prompts")
         st.caption("Expected band shown, not guaranteed \u2014 the model may disagree.")
-        group_filter = st.radio("Group", ["All"] + list(EXAMPLE_GROUPS))
+        group_options = ["All"] + list(EXAMPLE_GROUPS)
+        if st.session_state.get("example_group_filter") not in group_options:
+            st.session_state.example_group_filter = "All"
+        st.selectbox("Group", group_options, key="example_group_filter")
+        group_filter = st.session_state.example_group_filter
+        shown = sum(len(v) for g, v in EXAMPLE_GROUPS.items()
+                    if group_filter in ("All", g))
+        total = sum(len(v) for v in EXAMPLE_GROUPS.values())
+        st.caption(f"Showing {shown} of {total} examples")
         for group, examples in EXAMPLE_GROUPS.items():
             if group_filter not in ("All", group):
                 continue
@@ -595,6 +609,7 @@ def main():
         st.session_state.expected_info = ""
     if "audit_log" not in st.session_state:
         st.session_state.audit_log = []
+    st.session_state.setdefault("example_group_filter", "All")
     sidebar_examples()
     header()
     tab_judge, tab_arch, tab_eval, tab_about = st.tabs(
